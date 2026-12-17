@@ -16,7 +16,7 @@ Judging criteria: idea/impact, built on AWS, design/usability, working execution
 
 ## Domain Model
 
-- **Guest:** `id`, `name`, `household`, `wheelchairAccess` (boolean), `mustSitWith` (list of guest IDs), `avoid` (list of guest IDs)
+- **Guest:** `id`, `name`, `household`, `wheelchairAccess` (boolean), `mustSitWith` (list of guest IDs), `avoid` (list of guest IDs), optional `avoidZone` (zone tag the guest should avoid)
 - **Table:** `id`, `capacity`, `zoneTag` (for example: `near-door`, `warm`, `wheelchair-accessible`)
 - **Assignment:** `guestId` → `tableId`
 
@@ -34,6 +34,7 @@ Maximize satisfaction of:
 
 - `mustSitWith` pairs sharing a table
 - Zone-tag preferences
+- Guest-level avoid-zone preferences
 
 ## Non-goals
 

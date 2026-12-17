@@ -4,7 +4,7 @@ import './style.css';
 
 const ForceGraph = lazy(() => import('./ForceGraph.jsx'));
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8085';
-const CSV_EXAMPLE = 'id,name,household,wheelchairAccess,mustSitWith,avoid\nguest-1,Asha Mehta,Mehta family,false,,\nguest-2,Rohan Mehta,Mehta family,true,,guest-1';
+const CSV_EXAMPLE = 'id,name,household,wheelchairAccess,mustSitWith,avoid,avoidZone\nguest-1,Asha Mehta,Mehta family,false,,,\nguest-2,Rohan Mehta,Mehta family,true,,guest-1,';
 
 class OptionalGraphBoundary extends Component {
   state = { failed: false };
@@ -96,6 +96,7 @@ function parseGuestsCsv(text) {
       wheelchairAccess: ['true', 'yes', '1', 'y'].includes(wheelchairValue),
       mustSitWith: splitIds(read('mustSitWith')),
       avoid: splitIds(read('avoid')),
+      avoidZone: read('avoidZone') || null,
     };
   }).filter(Boolean);
 
@@ -123,6 +124,7 @@ function App() {
   const [lateGuestWheelchair, setLateGuestWheelchair] = useState(false);
   const [lateGuestMustSitWith, setLateGuestMustSitWith] = useState('');
   const [lateGuestAvoid, setLateGuestAvoid] = useState('');
+  const [lateGuestAvoidZone, setLateGuestAvoidZone] = useState('');
   const [lastMovedIds, setLastMovedIds] = useState([]);
   const [resolveRevision, setResolveRevision] = useState(0);
   const [movementSummary, setMovementSummary] = useState(null);
@@ -286,8 +288,8 @@ function App() {
       wheelchairAccess: lateGuestWheelchair,
       mustSitWith: lateGuestMustSitWith ? [lateGuestMustSitWith] : [],
       avoid: lateGuestAvoid ? [lateGuestAvoid] : [],
+      avoidZone: lateGuestAvoidZone || null,
     };
-    const previousGuestCount = result.guests.length;
     setResolveBusy(true);
     try {
       const response = await fetch(`${API_BASE}/resolve`, {
@@ -315,12 +317,13 @@ function App() {
       setResult({ ...result, assignment: resolved.assignment, guests: updatedGuests });
       setLastMovedIds(resolved.moved);
       setResolveRevision((revision) => revision + 1);
-      setMovementSummary({ moved: resolved.moved.length, total: previousGuestCount });
+      setMovementSummary({ moved: resolved.moved.length, total: updatedGuests.length });
       setLateGuestName('');
       setLateGuestHousehold('');
       setLateGuestWheelchair(false);
       setLateGuestMustSitWith('');
       setLateGuestAvoid('');
+      setLateGuestAvoidZone('');
       setApiStatus('Backend connected · seating updated');
     } catch (error) {
       setResolveError(error.message || 'Could not resolve the new guest.');
@@ -388,7 +391,7 @@ function App() {
               placeholder={CSV_EXAMPLE}
               spellCheck="false"
             />
-            <div className="field-help">Columns: id, name, household, wheelchairAccess, mustSitWith, avoid. Separate relationship IDs with semicolons.</div>
+            <div className="field-help">Columns: id, name, household, wheelchairAccess, mustSitWith, avoid, avoidZone (optional). Separate relationship IDs with semicolons.</div>
             <div className="csv-actions">
               <button className="button button-secondary" type="button" onClick={() => document.getElementById('csv-file').click()}>
                 Choose CSV file
@@ -411,7 +414,9 @@ function App() {
                     <span className="guest-avatar" aria-hidden="true">{guest.name.trim().charAt(0).toUpperCase() || '?'}</span>
                     <div>
                       <strong>{guest.name}</strong>
-                      <span className="guest-meta">{guest.household || guest.id}</span>
+                      <span className="guest-meta">
+                        {guest.household || guest.id}{guest.avoidZone ? ` · Avoids ${guest.avoidZone}` : ''}
+                      </span>
                     </div>
                   </div>
                   <label className="switch-label" htmlFor={`wheelchair-${guest.id}`}>
@@ -541,12 +546,6 @@ function App() {
           </section>
         )}
 
-        {movementSummary && (
-          <p className="movement-summary" role="status">
-            {movementSummary.moved} of {movementSummary.total} guests moved.
-          </p>
-        )}
-
         {result && (
           <>
             <section className="panel late-guest-panel" aria-labelledby="late-guest-title">
@@ -580,6 +579,15 @@ function App() {
                     {result.guests.map((guest) => <option key={guest.id} value={guest.id}>{guest.name}</option>)}
                   </select>
                 </label>
+                <label htmlFor="late-guest-avoid-zone">
+                  <span className="field-label">Zone preference</span>
+                  <select id="late-guest-avoid-zone" value={lateGuestAvoidZone} onChange={(event) => setLateGuestAvoidZone(event.target.value)}>
+                    <option value="">No preference</option>
+                    <option value="warm">Avoid warm</option>
+                    <option value="near-door">Avoid near-door</option>
+                    <option value="wheelchair-accessible">Avoid wheelchair-accessible</option>
+                  </select>
+                </label>
                 <label className="late-wheelchair">
                   <input type="checkbox" checked={lateGuestWheelchair} onChange={(event) => setLateGuestWheelchair(event.target.checked)} />
                   <span>Needs wheelchair access</span>
@@ -600,6 +608,15 @@ function App() {
                 </div>
                 <span className="count-badge">{result.assignment.length} guests seated</span>
               </div>
+              {movementSummary && (
+                <div
+                  className={`movement-summary ${movementSummary.moved === 0 ? 'movement-summary-zero' : 'movement-summary-changed'}`}
+                  role="status"
+                >
+                  {movementSummary.moved === 0 && <strong>No one needed to move.</strong>}
+                  <span>{movementSummary.moved} of {movementSummary.total} guests moved.</span>
+                </div>
+              )}
               {groupedResults.length === 0 ? (
                 <div className="empty-state results-empty">No assignments were returned.</div>
               ) : (
@@ -615,7 +632,15 @@ function App() {
                       </div>
                       {table.zoneTag && <span className="zone-tag">{table.zoneTag}</span>}
                       <ul>
-                        {assignedGuests.map((guest) => <li key={guest.id}>{guest.name}</li>)}
+                        {assignedGuests.map((guest) => {
+                          const moved = lastMovedIds.includes(guest.id);
+                          return (
+                            <li className={moved ? 'guest-result-entry guest-result-entry-moved' : 'guest-result-entry'} key={guest.id}>
+                              <span>{guest.name}</span>
+                              {moved && <span className="moved-badge">Moved</span>}
+                            </li>
+                          );
+                        })}
                       </ul>
                     </article>
                   ))}

@@ -28,7 +28,10 @@ import java.util.Set;
 
 @Service
 public class SeatingSolverService {
-    private static final double MAX_SOLVE_SECONDS = 15.0;
+    private static final double MAX_SOLVE_SECONDS = 25.0;
+    private static final int AVOID_ZONE_PRIORITY_MULTIPLIER = 100;
+    private static final int SOLVER_RANDOM_SEED = 42;
+    private static final int SOLVER_SEARCH_WORKERS = Runtime.getRuntime().availableProcessors();
     private static final SolveConstraints DEFAULT_CONSTRAINTS = SolveConstraints.defaults();
     private SolveRequest lastSuccessfulSolve;
 
@@ -260,10 +263,47 @@ public class SeatingSolverService {
             }
         }
 
+        long zoneAvoidRewardCount = 0;
+        // A stronger soft reward helps the time-limited CP-SAT search prioritize
+        // avoid-zone goals; hard seating constraints still take precedence.
+        long avoidZoneWeight = (long) Math.max(
+                constraints.zonePreferenceWeight(), constraints.mustSitWithWeight())
+                * AVOID_ZONE_PRIORITY_MULTIPLIER;
+        if (avoidZoneWeight > 0) {
+            for (int guestIndex = 0; guestIndex < guests.size(); guestIndex++) {
+                String avoidZone = guests.get(guestIndex).avoidZone();
+                if (avoidZone == null || avoidZone.isBlank()) {
+                    continue;
+                }
+                boolean hasMatchingZone = false;
+                List<BoolVar> acceptableTableChoices = new ArrayList<>();
+                for (int tableIndex = 0; tableIndex < tables.size(); tableIndex++) {
+                    String zoneTag = tables.get(tableIndex).zoneTag();
+                    if (zoneTag != null && avoidZone.equalsIgnoreCase(zoneTag)) {
+                        hasMatchingZone = true;
+                    } else {
+                        acceptableTableChoices.add(sitsAtTable[guestIndex][tableIndex]);
+                    }
+                }
+                if (hasMatchingZone) {
+                    BoolVar avoidZoneSatisfied = model.newBoolVar("avoid_zone_satisfied_" + guestIndex);
+                    if (acceptableTableChoices.isEmpty()) {
+                        model.addEquality(avoidZoneSatisfied, 0);
+                    } else {
+                        model.addEquality(avoidZoneSatisfied,
+                                LinearExpr.sum(acceptableTableChoices.toArray(BoolVar[]::new)));
+                    }
+                    objective.addTerm(avoidZoneSatisfied, avoidZoneWeight * consolidationScale);
+                    zoneAvoidRewardCount++;
+                }
+            }
+        }
+
         // Minimize moves first, then optimize existing soft rewards, then use fewer
         // tables. The move penalty exceeds every possible soft reward and table use.
         long maxSoftReward = mustSitRewardCount * constraints.mustSitWithWeight()
-                + zoneRewardCount * constraints.zonePreferenceWeight();
+                + zoneRewardCount * constraints.zonePreferenceWeight()
+                + zoneAvoidRewardCount * avoidZoneWeight;
         long movePenaltyWeight = maxSoftReward * consolidationScale + tables.size() + 1;
         for (int guestIndex = 0; guestIndex < guests.size(); guestIndex++) {
             String previousTableId = previousTables.get(guests.get(guestIndex).id());
@@ -283,6 +323,8 @@ public class SeatingSolverService {
 
         CpSolver solver = new CpSolver();
         solver.getParameters().setMaxTimeInSeconds(MAX_SOLVE_SECONDS);
+        solver.getParameters().setRandomSeed(SOLVER_RANDOM_SEED);
+        solver.getParameters().setNumSearchWorkers(SOLVER_SEARCH_WORKERS);
         CpSolverStatus status = solver.solve(model);
         if (status != CpSolverStatus.OPTIMAL && status != CpSolverStatus.FEASIBLE) {
             HttpStatus httpStatus = status == CpSolverStatus.INFEASIBLE
