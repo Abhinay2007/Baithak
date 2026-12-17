@@ -1,10 +1,115 @@
 import React, { Component, lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import '@fontsource-variable/fraunces';
+import '@fontsource-variable/fraunces/wght-italic.css';
+import '@fontsource-variable/manrope';
 import './style.css';
 
 const ForceGraph = lazy(() => import('./ForceGraph.jsx'));
+const ThreeBackground = lazy(() => import('./ThreeBackground.jsx'));
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8085';
 const CSV_EXAMPLE = 'id,name,household,wheelchairAccess,mustSitWith,avoid,avoidZone\nguest-1,Asha Mehta,Mehta family,false,,,\nguest-2,Rohan Mehta,Mehta family,true,,guest-1,';
+
+const ICON_PATHS = {
+  arrow: (
+    <>
+      <path d="M5 12h14" />
+      <path d="m13 6 6 6-6 6" />
+    </>
+  ),
+  upload: (
+    <>
+      <path d="M12 16V4" />
+      <path d="m7 9 5-5 5 5" />
+      <path d="M5 20h14" />
+    </>
+  ),
+  plus: (
+    <>
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </>
+  ),
+  spark: (
+    <>
+      <path d="m12 3 1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3Z" />
+      <path d="m19 16 .8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z" />
+    </>
+  ),
+  users: (
+    <>
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </>
+  ),
+  access: (
+    <>
+      <circle cx="12" cy="4.5" r="2" />
+      <path d="M12 7.5v5h4l2.5 5" />
+      <path d="M12 12.5H7a5.5 5.5 0 1 0 5 7.5" />
+    </>
+  ),
+  link: (
+    <>
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0Z" />
+      <circle cx="12" cy="10" r="2.5" />
+    </>
+  ),
+  list: (
+    <>
+      <path d="M8 6h13" />
+      <path d="M8 12h13" />
+      <path d="M8 18h13" />
+      <path d="M3.5 6h.01" />
+      <path d="M3.5 12h.01" />
+      <path d="M3.5 18h.01" />
+    </>
+  ),
+  seat: (
+    <>
+      <path d="M6 19v-2" />
+      <path d="M18 19v-2" />
+      <path d="M6 11V7a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4" />
+      <path d="M4 11a2 2 0 0 1 2 2v2h12v-2a2 2 0 0 1 2-2" />
+      <path d="M6 15h12v2a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-2Z" />
+    </>
+  ),
+  alert: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 8v5" />
+      <path d="M12 16h.01" />
+    </>
+  ),
+};
+
+function Icon({ name, size = 18, strokeWidth = 1.8, className = '' }) {
+  return (
+    <svg
+      className={className ? `icon ${className}` : 'icon'}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {ICON_PATHS[name]}
+    </svg>
+  );
+}
 
 class OptionalGraphBoundary extends Component {
   state = { failed: false };
@@ -148,7 +253,7 @@ function App() {
       .then((data) => {
         if (Array.isArray(data)) {
           setGuests(data);
-          setApiStatus(`Backend connected · ${data.length} saved guests`);
+          setApiStatus(data.length > 0 ? `Backend connected · ${data.length} saved guests` : 'Backend connected');
         } else {
           setApiStatus('Backend connected');
         }
@@ -352,32 +457,65 @@ function App() {
       }));
   }, [result]);
 
+  const backendOffline = apiStatus.startsWith('Backend unavailable');
+
   return (
     <div className="app-shell">
+      <Suspense fallback={null}>
+        <ThreeBackground />
+      </Suspense>
+
       <header className="topbar">
-        <a className="brand" href="#top" aria-label="Baithak home">
-          <span className="brand-mark" aria-hidden="true">B</span>
-          <span>Baithak</span>
-        </a>
-        <div className="topbar-right">
-          <span className={`connection-dot ${apiStatus.startsWith('Backend unavailable') ? 'offline' : ''}`} aria-hidden="true" />
-          <span className="connection-status" role="status">{apiStatus}</span>
+        <div className="topbar-inner">
+          <a className="brand" href="#top" aria-label="Baithak home">
+            <span className="brand-mark" aria-hidden="true">B</span>
+            <span className="brand-copy">
+              <span className="brand-name">Baithak</span>
+              <span className="brand-tag">Seating atelier</span>
+            </span>
+          </a>
+          <div className="topbar-right">
+            <span className="topbar-kicker">Guest list to seating plan</span>
+            <span className={`status-pill${backendOffline ? ' offline' : ''}`}>
+              <span className="connection-dot" aria-hidden="true" />
+              <span className="connection-status" role="status">{apiStatus}</span>
+            </span>
+          </div>
         </div>
       </header>
 
       <main id="top" className="page-wrap">
-        <section className="intro">
-          <p className="eyebrow">WEDDING SEATING PLANNER</p>
-          <h1>Make room for everyone.</h1>
-          <p className="intro-copy">Bring in your guest list, set the important relationships, and build a seating plan that respects them.</p>
+        <section className="intro" aria-labelledby="page-title">
+          <div className="intro-copy-wrap">
+            <p className="eyebrow"><span className="eyebrow-rule" aria-hidden="true" />Wedding seating planner</p>
+            <h1 id="page-title">Make room for <em>everyone.</em></h1>
+            <p className="intro-copy">Bring in your guest list, set the important relationships, and build a seating plan that respects them.</p>
+          </div>
+          <ul className="hero-points" aria-label="What Baithak handles">
+            <li>
+              <span className="hero-point-icon"><Icon name="access" size={17} /></span>
+              <span><strong>Wheelchair-aware</strong> table placement</span>
+            </li>
+            <li>
+              <span className="hero-point-icon"><Icon name="users" size={17} /></span>
+              <span><strong>Together &amp; apart</strong> guest rules</span>
+            </li>
+            <li>
+              <span className="hero-point-icon"><Icon name="spark" size={17} /></span>
+              <span><strong>Soft preferences</strong> balanced by the solver</span>
+            </li>
+          </ul>
         </section>
 
-        <form className="planner-grid" onSubmit={solve}>
+        <form id="planner" className="planner-grid" onSubmit={solve}>
           <section className="panel guest-panel" aria-labelledby="guest-title">
             <div className="panel-heading">
-              <div>
-                <span className="step-label">01 / GUESTS</span>
-                <h2 id="guest-title">Guest list</h2>
+              <div className="panel-title">
+                <span className="step-index" aria-hidden="true">01</span>
+                <div>
+                  <span className="step-label">Guests</span>
+                  <h2 id="guest-title">Guest list</h2>
+                </div>
               </div>
               <span className="count-badge">{guests.length} loaded</span>
             </div>
@@ -394,12 +532,21 @@ function App() {
             <div className="field-help">Columns: id, name, household, wheelchairAccess, mustSitWith, avoid, avoidZone (optional). Separate relationship IDs with semicolons.</div>
             <div className="csv-actions">
               <button className="button button-secondary" type="button" onClick={() => document.getElementById('csv-file').click()}>
+                <Icon name="upload" size={16} />
                 Choose CSV file
               </button>
-              <input id="csv-file" className="visually-hidden" type="file" accept=".csv,text/csv" onChange={handleFile} />
-              <button className="button button-secondary" type="button" onClick={handleCsvLoad}>Load guest list</button>
+              <input id="csv-file" className="visually-hidden" type="file" accept=".csv,text/csv" onChange={handleFile} tabIndex={-1} />
+              <button className="button button-tonal" type="button" onClick={handleCsvLoad}>
+                <Icon name="list" size={16} />
+                Load guest list
+              </button>
             </div>
-            {csvError && <p className="field-error" role="alert">{csvError}</p>}
+            {csvError && (
+              <p className="field-error" role="alert">
+                <Icon name="alert" size={15} />
+                <span>{csvError}</span>
+              </p>
+            )}
 
             <div className="guest-list-heading">
               <h3>Guests in this plan</h3>
@@ -407,7 +554,10 @@ function App() {
             </div>
             <div className="guest-list" aria-live="polite">
               {guests.length === 0 ? (
-                <div className="empty-state">Your imported guests will appear here.</div>
+                <div className="empty-state">
+                  <span className="empty-icon" aria-hidden="true"><Icon name="users" size={20} /></span>
+                  <span>Your imported guests will appear here.</span>
+                </div>
               ) : guests.map((guest) => (
                 <div className="guest-row" key={guest.id}>
                   <div className="guest-identity">
@@ -437,9 +587,12 @@ function App() {
           <div className="right-column">
             <section className="panel rules-panel" aria-labelledby="rules-title">
               <div className="panel-heading">
-                <div>
-                  <span className="step-label">02 / RELATIONSHIPS</span>
-                  <h2 id="rules-title">Seating rules</h2>
+                <div className="panel-title">
+                  <span className="step-index" aria-hidden="true">02</span>
+                  <div>
+                    <span className="step-label">Relationships</span>
+                    <h2 id="rules-title">Seating rules</h2>
+                  </div>
                 </div>
                 <span className="count-badge">{Math.floor(ruleCount)} pairs</span>
               </div>
@@ -467,6 +620,7 @@ function App() {
                   </label>
                 </div>
                 <button className="button button-add" type="button" onClick={addPair} disabled={!pairGuestA || !pairGuestB || pairGuestA === pairGuestB}>
+                  <Icon name="plus" size={16} />
                   Add pair rule
                 </button>
               </div>
@@ -479,10 +633,14 @@ function App() {
 
             <section className="panel table-plan" aria-labelledby="table-plan-title">
               <div className="panel-heading compact-heading">
-                <div>
-                  <span className="step-label">03 / ROOM</span>
-                  <h2 id="table-plan-title">Table plan</h2>
+                <div className="panel-title">
+                  <span className="step-index" aria-hidden="true">03</span>
+                  <div>
+                    <span className="step-label">Room</span>
+                    <h2 id="table-plan-title">Table plan</h2>
+                  </div>
                 </div>
+                <span className="panel-deco" aria-hidden="true"><Icon name="seat" size={19} /></span>
               </div>
               <div className="table-plan-fields">
                 <label>
@@ -502,10 +660,15 @@ function App() {
             </section>
 
             <div className="solve-actions">
-              {solveError && <p className="solve-error" role="alert">{solveError}</p>}
+              {solveError && (
+                <p className="solve-error" role="alert">
+                  <Icon name="alert" size={16} />
+                  <span>{solveError}</span>
+                </p>
+              )}
               <button className="button button-primary" type="submit" disabled={busy || guests.length === 0}>
-                {busy ? 'Finding seats…' : 'Build seating plan'}
-                {!busy && <span aria-hidden="true">→</span>}
+                <span>{busy ? 'Finding seats…' : 'Build seating plan'}</span>
+                {!busy && <span className="button-arrow" aria-hidden="true"><Icon name="arrow" size={18} /></span>}
               </button>
               <p className="solve-note">Hard constraints stay fixed. The solver balances the rest.</p>
             </div>
@@ -515,17 +678,22 @@ function App() {
         {guests.length > 0 && (
           <section className="panel graph-panel" aria-labelledby="graph-title">
             <div className="panel-heading graph-heading">
-              <div>
-                <span className="step-label">LIVE RELATIONSHIP MAP</span>
-                <h2 id="graph-title">Every guest, connected</h2>
+              <div className="panel-title">
+                <span className="step-index step-index-light" aria-hidden="true"><Icon name="link" size={17} /></span>
+                <div>
+                  <span className="step-label">Live relationship map</span>
+                  <h2 id="graph-title">Every guest, connected</h2>
+                </div>
               </div>
               <span className="count-badge graph-count">{guests.length} guests · {result?.assignment?.length ? new Set(result.assignment.map((item) => item.tableId)).size + ' tables' : 'not seated yet'}</span>
             </div>
-            <p className="graph-description">Each dot is a guest. Table cards show assigned seats; hover over a dot for the guest’s name.</p>
-            <div className="graph-legend" aria-label="Relationship legend">
-              <span><i className="graph-line avoid" />Keep apart</span>
-              <span><i className="graph-line together" />Must sit together</span>
-              <span><i className="graph-node-key" />One guest</span>
+            <div className="graph-topline">
+              <p className="graph-description">Dot colour matches each guest’s table. Hover, focus or tap a guest to trace their rules; cards show seats filled and zone.</p>
+              <div className="graph-legend" aria-label="Relationship legend">
+                <span><i className="graph-line avoid" />Keep apart</span>
+                <span><i className="graph-line together" />Must sit together</span>
+                <span><i className="graph-node-key" />Coloured by table</span>
+              </div>
             </div>
             <OptionalGraphBoundary>
               <Suspense fallback={<div className="graph-empty">Preparing the relationship map…</div>}>
@@ -540,8 +708,8 @@ function App() {
             </OptionalGraphBoundary>
             <p className="graph-note">
               {resolveRevision > 0
-                ? 'Only guests listed in the latest moved response are animating to their new tables.'
-                : result ? 'Guest groups are moving toward their assigned tables.' : 'Add relationship rules above to connect guests in the map.'}
+                ? 'Only guests listed in the latest moved response changed tables; everyone else stayed put.'
+                : result ? 'Each dot sits inside its assigned table card. Hover, focus or tap a guest to trace their relationships.' : 'Add relationship rules above to connect guests in the map.'}
             </p>
           </section>
         )}
@@ -550,9 +718,12 @@ function App() {
           <>
             <section className="panel late-guest-panel" aria-labelledby="late-guest-title">
               <div className="panel-heading">
-                <div>
-                  <span className="step-label">LATE ARRIVAL</span>
-                  <h2 id="late-guest-title">Add a guest</h2>
+                <div className="panel-title">
+                  <span className="step-index" aria-hidden="true"><Icon name="plus" size={18} /></span>
+                  <div>
+                    <span className="step-label">Late arrival</span>
+                    <h2 id="late-guest-title">Add a guest</h2>
+                  </div>
                 </div>
                 <span className="count-badge">Keeps the current plan steady</span>
               </div>
@@ -592,19 +763,27 @@ function App() {
                   <input type="checkbox" checked={lateGuestWheelchair} onChange={(event) => setLateGuestWheelchair(event.target.checked)} />
                   <span>Needs wheelchair access</span>
                 </label>
-                {resolveError && <p className="field-error late-error" role="alert">{resolveError}</p>}
+                {resolveError && (
+                  <p className="field-error late-error" role="alert">
+                    <Icon name="alert" size={15} />
+                    <span>{resolveError}</span>
+                  </p>
+                )}
                 <button className="button button-primary late-submit" type="submit" disabled={resolveBusy}>
-                  {resolveBusy ? 'Updating seats…' : 'Resolve seating'}
-                  {!resolveBusy && <span aria-hidden="true">→</span>}
+                  <span>{resolveBusy ? 'Updating seats…' : 'Resolve seating'}</span>
+                  {!resolveBusy && <span className="button-arrow" aria-hidden="true"><Icon name="arrow" size={18} /></span>}
                 </button>
               </form>
             </section>
 
             <section className="results-section" aria-labelledby="results-title" aria-live="polite">
               <div className="results-heading">
-                <div>
-                  <span className="step-label">SOLVER RESULT</span>
-                  <h2 id="results-title">Seating by table</h2>
+                <div className="panel-title">
+                  <span className="step-index" aria-hidden="true"><Icon name="seat" size={18} /></span>
+                  <div>
+                    <span className="step-label">Solver result</span>
+                    <h2 id="results-title">Seating by table</h2>
+                  </div>
                 </div>
                 <span className="count-badge">{result.assignment.length} guests seated</span>
               </div>
@@ -625,12 +804,12 @@ function App() {
                     <article className="table-result" key={table.id}>
                       <div className="table-result-heading">
                         <div>
-                          <span className="table-kicker">TABLE</span>
+                          <span className="table-kicker">Table</span>
                           <h3>{table.id.replace('table-', 'Table ')}</h3>
                         </div>
                         <span className="seat-count">{assignedGuests.length}{table.capacity ? ` / ${table.capacity}` : ''} seats</span>
                       </div>
-                      {table.zoneTag && <span className="zone-tag">{table.zoneTag}</span>}
+                      {table.zoneTag && <span className="zone-tag"><Icon name="pin" size={12} />{table.zoneTag}</span>}
                       <ul>
                         {assignedGuests.map((guest) => {
                           const moved = lastMovedIds.includes(guest.id);
@@ -650,7 +829,12 @@ function App() {
           </>
         )}
       </main>
-      <footer className="page-footer"><span>Baithak</span><span>Made for a thoughtful celebration.</span></footer>
+      <footer className="page-footer">
+        <div className="footer-inner">
+          <span className="footer-brand"><span className="footer-mark" aria-hidden="true">B</span>Baithak</span>
+          <span>Made for a thoughtful celebration.</span>
+        </div>
+      </footer>
     </div>
   );
 }
