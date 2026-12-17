@@ -46,9 +46,11 @@ const ICON_PATHS = {
   ),
   access: (
     <>
-      <circle cx="12" cy="4.5" r="2" />
-      <path d="M12 7.5v5h4l2.5 5" />
-      <path d="M12 12.5H7a5.5 5.5 0 1 0 5 7.5" />
+      <circle cx="13" cy="5.5" r="2" />
+      <path d="M13 9.5v5h4l1.5 4" />
+      <path d="M13 14.5H8.5" />
+      <circle cx="8.5" cy="16" r="4.5" />
+      <path d="M17.5 18.5H20" />
     </>
   ),
   link: (

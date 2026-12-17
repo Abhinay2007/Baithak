@@ -2,7 +2,9 @@ package com.example.backend.controller;
 
 import com.example.backend.model.Guest;
 import com.example.backend.service.GuestService;
-import org.springframework.web.bind.annotation.CrossOrigin;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -13,7 +15,6 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/guests")
-@CrossOrigin(origins = {"http://localhost:5173", "http://127.0.0.1:5173"})
 public class GuestController {
     private final GuestService guestService;
 
@@ -27,7 +28,7 @@ public class GuestController {
     }
 
     @PostMapping
-    public Guest addGuest(@RequestBody Guest guest) {
-        return guestService.addGuest(guest);
+    public ResponseEntity<Guest> addGuest(@Valid @RequestBody Guest guest) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(guestService.addGuest(guest));
     }
 }

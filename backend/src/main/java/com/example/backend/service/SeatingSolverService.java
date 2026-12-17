@@ -1,5 +1,9 @@
 package com.example.backend.service;
 
+import com.example.backend.exception.InvalidSeatingRequestException;
+import com.example.backend.exception.NoFeasibleSeatingException;
+import com.example.backend.exception.SeatingConflictException;
+import com.example.backend.exception.SolverUnavailableException;
 import com.example.backend.model.Assignment;
 import com.example.backend.model.Guest;
 import com.example.backend.model.ResolveRequest;
@@ -15,9 +19,9 @@ import com.google.ortools.sat.CpSolverStatus;
 import com.google.ortools.sat.IntVar;
 import com.google.ortools.sat.LinearExpr;
 import com.google.ortools.sat.LinearExprBuilder;
-import org.springframework.http.HttpStatus;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -28,23 +32,30 @@ import java.util.Set;
 
 @Service
 public class SeatingSolverService {
+    private static final Logger log = LoggerFactory.getLogger(SeatingSolverService.class);
     private static final double MAX_SOLVE_SECONDS = 25.0;
+    private static final int MAX_SEARCH_WORKERS = 8;
+    private static final int MAX_OBJECTIVE_WEIGHT = 1_000_000;
     private static final int AVOID_ZONE_PRIORITY_MULTIPLIER = 100;
     private static final int SOLVER_RANDOM_SEED = 42;
-    private static final int SOLVER_SEARCH_WORKERS = Runtime.getRuntime().availableProcessors();
+    private static final int SOLVER_SEARCH_WORKERS = Math.max(
+            1, Math.min(MAX_SEARCH_WORKERS, Runtime.getRuntime().availableProcessors()));
     private static final SolveConstraints DEFAULT_CONSTRAINTS = SolveConstraints.defaults();
     private SolveRequest lastSuccessfulSolve;
 
+    static {
+        Loader.loadNativeLibraries();
+    }
+
     public synchronized List<Assignment> solve(SolveRequest request) {
         List<Assignment> assignment = solveInternal(request, Map.of());
-        lastSuccessfulSolve = request;
+        lastSuccessfulSolve = snapshot(request);
         return assignment;
     }
 
     public synchronized ResolveResponse resolve(ResolveRequest request) {
         if (lastSuccessfulSolve == null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "POST /solve must succeed before POST /resolve can be used");
+            throw new SeatingConflictException("POST /solve must succeed before POST /resolve can be used");
         }
         if (request == null || request.guest() == null || request.guest().id() == null
                 || request.guest().id().isBlank() || request.currentAssignment() == null) {
@@ -110,8 +121,7 @@ public class SeatingSolverService {
             return List.of();
         }
         if (tables.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "Cannot seat guests because no tables were provided");
+            throw new NoFeasibleSeatingException("Cannot seat guests because no tables were provided");
         }
 
         SolveConstraints constraints = request.constraints() == null
@@ -126,7 +136,6 @@ public class SeatingSolverService {
             tableIndexes.put(tables.get(i).id(), i);
         }
 
-        Loader.loadNativeLibraries();
         CpModel model = new CpModel();
         IntVar[] assignedTable = new IntVar[guests.size()];
         BoolVar[][] sitsAtTable = new BoolVar[guests.size()][tables.size()];
@@ -143,7 +152,7 @@ public class SeatingSolverService {
                 }
             }
             if (allowedTables.isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                throw new NoFeasibleSeatingException(
                         "No wheelchair-accessible table is available for guest " + guest.id());
             }
 
@@ -325,16 +334,21 @@ public class SeatingSolverService {
         solver.getParameters().setMaxTimeInSeconds(MAX_SOLVE_SECONDS);
         solver.getParameters().setRandomSeed(SOLVER_RANDOM_SEED);
         solver.getParameters().setNumSearchWorkers(SOLVER_SEARCH_WORKERS);
+        long solveStartNanos = System.nanoTime();
         CpSolverStatus status = solver.solve(model);
+        long elapsedMillis = (System.nanoTime() - solveStartNanos) / 1_000_000;
         if (status != CpSolverStatus.OPTIMAL && status != CpSolverStatus.FEASIBLE) {
-            HttpStatus httpStatus = status == CpSolverStatus.INFEASIBLE
-                    ? HttpStatus.UNPROCESSABLE_ENTITY
-                    : HttpStatus.SERVICE_UNAVAILABLE;
-            throw new ResponseStatusException(httpStatus,
-                    status == CpSolverStatus.INFEASIBLE
-                            ? "No assignment satisfies the hard seating constraints"
-                            : "The solver did not find a feasible assignment within 15 seconds");
+            log.warn("seating_solve_failed guests={} tables={} status={} elapsedMs={}",
+                    guests.size(), tables.size(), status, elapsedMillis);
+            if (status == CpSolverStatus.INFEASIBLE) {
+                throw new NoFeasibleSeatingException("No assignment satisfies the hard seating constraints");
+            }
+            throw new SolverUnavailableException(
+                    "The solver did not find a feasible assignment within %.0f seconds"
+                            .formatted(MAX_SOLVE_SECONDS));
         }
+        log.info("seating_solve guests={} tables={} status={} elapsedMs={}",
+                guests.size(), tables.size(), status, elapsedMillis);
 
         List<Assignment> result = new ArrayList<>(guests.size());
         for (int guestIndex = 0; guestIndex < guests.size(); guestIndex++) {
@@ -356,8 +370,15 @@ public class SeatingSolverService {
         return (((long) first) << 32) | (second & 0xffffffffL);
     }
 
-    private static ResponseStatusException invalid(String message) {
-        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    private static InvalidSeatingRequestException invalid(String message) {
+        return new InvalidSeatingRequestException(message);
+    }
+
+    private static SolveRequest snapshot(SolveRequest request) {
+        return new SolveRequest(
+                List.copyOf(request.guests()),
+                List.copyOf(request.tables()),
+                request.constraints());
     }
 
     private static void validateRequest(SolveRequest request) {
@@ -389,6 +410,10 @@ public class SeatingSolverService {
         if (constraints != null && (constraints.mustSitWithWeight() < 0
                 || constraints.zonePreferenceWeight() < 0)) {
             throw invalid("Objective weights cannot be negative");
+        }
+        if (constraints != null && (constraints.mustSitWithWeight() > MAX_OBJECTIVE_WEIGHT
+                || constraints.zonePreferenceWeight() > MAX_OBJECTIVE_WEIGHT)) {
+            throw invalid("Objective weights cannot exceed " + MAX_OBJECTIVE_WEIGHT);
         }
     }
 }

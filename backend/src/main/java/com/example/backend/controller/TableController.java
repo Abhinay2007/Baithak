@@ -2,7 +2,9 @@ package com.example.backend.controller;
 
 import com.example.backend.model.Table;
 import com.example.backend.service.TableService;
-import org.springframework.web.bind.annotation.CrossOrigin;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -13,7 +15,6 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/tables")
-@CrossOrigin(origins = {"http://localhost:5173", "http://127.0.0.1:5173"})
 public class TableController {
     private final TableService tableService;
 
@@ -27,7 +28,7 @@ public class TableController {
     }
 
     @PostMapping
-    public Table addTable(@RequestBody Table table) {
-        return tableService.addTable(table);
+    public ResponseEntity<Table> addTable(@Valid @RequestBody Table table) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(tableService.addTable(table));
     }
 }

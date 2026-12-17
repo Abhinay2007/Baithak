@@ -8,6 +8,8 @@ import com.example.backend.model.SolveConstraints;
 import com.example.backend.model.SolveRequest;
 import com.example.backend.model.Table;
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -20,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SeatingSolverServiceTest {
+    private static final Logger log = LoggerFactory.getLogger(SeatingSolverServiceTest.class);
+
     @Test
     void resolveAfterAddingGuestToTwentyFourGuestPlanReportsActualMoves() {
         SeatingSolverService service = new SeatingSolverService();
@@ -41,7 +45,7 @@ class SeatingSolverServiceTest {
         assertEquals(25, resolved.assignment().size());
         assertEquals(List.of(), resolved.moved(),
                 "adding a guest with spare capacity should preserve every existing guest's table");
-        System.out.printf("RESOLVE_24_METRICS moved=%s moved_count=%d%n",
+        log.info("seating_resolve_test moved={} movedCount={}",
                 resolved.moved(), resolved.moved().size());
     }
 
@@ -61,7 +65,7 @@ class SeatingSolverServiceTest {
         List<Assignment> result = service.solve(new SolveRequest(guests, tables, SolveConstraints.defaults()));
         Map<String, Long> occupancy = result.stream().collect(Collectors.groupingBy(
                 Assignment::tableId, Collectors.counting()));
-        System.out.println("CONSOLIDATION_OCCUPANCY " + occupancy);
+        log.info("seating_consolidation_test occupancy={}", occupancy);
         assertEquals(3, occupancy.size(), "24 guests with capacity 11 should use only three tables");
         assertTrue(occupancy.values().stream().noneMatch(count -> count == 1),
                 "unconstrained guests should not be left alone on a table");
@@ -81,7 +85,7 @@ class SeatingSolverServiceTest {
                 List.of(guest), tables, SolveConstraints.defaults())).get(0);
 
         assertEquals("warm-table", assignment.tableId());
-        System.out.printf("AVOID_ZONE_PREFERENCE avoidZone=near-door assigned_table=%s%n",
+        log.info("seating_avoid_zone_test avoidZone=near-door assignedTable={}",
                 assignment.tableId());
     }
 
@@ -106,7 +110,7 @@ class SeatingSolverServiceTest {
 
         assertEquals("accessible-table", tableByGuest.get("wheelchair-guest"));
         assertEquals("door-table", tableByGuest.get("grandparent"));
-        System.out.printf("AVOID_ZONE_FORCED avoidZone=near-door assigned_table=%s%n",
+        log.info("seating_forced_avoid_zone_test avoidZone=near-door assignedTable={}",
                 tableByGuest.get("grandparent"));
     }
 

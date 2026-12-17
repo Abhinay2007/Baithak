@@ -199,7 +199,8 @@ button { color: inherit; }
   font-size: clamp(46px, 6.2vw, 82px);
   font-weight: 560;
   line-height: .98;
-  letter-spacing: -.045em;
+  letter-spacing: -.022em;
+  word-spacing: .04em;
 }
 .intro h1 em { color: var(--accent); font-style: italic; font-weight: 500; }
 .intro-copy {

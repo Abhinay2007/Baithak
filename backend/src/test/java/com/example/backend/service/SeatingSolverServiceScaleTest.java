@@ -8,6 +8,8 @@ import com.example.backend.model.SolveConstraints;
 import com.example.backend.model.SolveRequest;
 import com.example.backend.model.Table;
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -16,10 +18,13 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SeatingSolverServiceScaleTest {
+    private static final Logger log = LoggerFactory.getLogger(SeatingSolverServiceScaleTest.class);
+
     @Test
     void resolvesFourHundredGuestsAfterAddingOneGuest() {
         SeatingSolverService service = new SeatingSolverService();
@@ -83,10 +88,10 @@ class SeatingSolverServiceScaleTest {
         occupancy.forEach((tableId, count) ->
                 assertTrue(count <= tableById.get(tableId).capacity(), "capacity exceeded at " + tableId));
         assertEquals("wheelchair-accessible", tableById.get(resolvedTableByGuest.get("guest-000")).zoneTag());
-        assertTrue(!resolvedTableByGuest.get("guest-000").equals(resolvedTableByGuest.get("guest-002")),
+        assertNotEquals(resolvedTableByGuest.get("guest-000"), resolvedTableByGuest.get("guest-002"),
                 "avoid pair was assigned to the same table");
         assertEquals(401, resolved.assignment().stream().map(Assignment::guestId).distinct().count());
-        System.out.printf("RESOLVE_METRICS guest_count=401 moved_count=%d elapsed_ms=%d%n",
+        log.info("seating_resolve_scale_test guestCount=401 movedCount={} elapsedMs={}",
                 resolved.moved().size(), elapsedMillis);
     }
 }

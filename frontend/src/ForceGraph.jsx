@@ -479,34 +479,6 @@ export default function ForceGraph({ guests, tables, assignment, resolveRevision
     };
   }, [activeGuest, relationsByGuest, guestById]);
 
-  const crossEdges = useMemo(() => edges.filter((edge) => {
-    const sourceTable = assignmentByGuest.get(edge.source);
-    const targetTable = assignmentByGuest.get(edge.target);
-    return Boolean(sourceTable && targetTable && sourceTable !== targetTable);
-  }), [edges, assignmentByGuest]);
-  const localEdges = useMemo(() => edges.filter((edge) => {
-    const sourceTable = assignmentByGuest.get(edge.source);
-    const targetTable = assignmentByGuest.get(edge.target);
-    return !(sourceTable && targetTable && sourceTable !== targetTable);
-  }), [edges, assignmentByGuest]);
-
-  const renderEdge = (edge, forceOnTop = false) => {
-    const source = positionById.get(edge.source);
-    const target = positionById.get(edge.target);
-    if (!source || !target) return null;
-    const key = edgeKey(edge);
-    const isActive = linkedEdgeKeys ? linkedEdgeKeys.has(key) : false;
-    const isMuted = Boolean(activeId) && !isActive;
-    if (!forceOnTop && isActive && crossEdges.includes(edge)) return null;
-    return (
-      <path
-        key={`${forceOnTop ? 'top-' : ''}${key}`}
-        d={edgePath(source, target)}
-        className={`graph-edge ${edge.kind}${isActive ? ' is-active' : ''}${isMuted ? ' is-muted' : ''}`}
-      />
-    );
-  };
-
   if (guests.length === 0) {
     return <div className="graph-empty">Import guests to see their seating relationships.</div>;
   }
@@ -530,10 +502,6 @@ export default function ForceGraph({ guests, tables, assignment, resolveRevision
               <feDropShadow dx="0" dy="2" stdDeviation="2.4" floodColor="#020a08" floodOpacity=".5" />
             </filter>
           </defs>
-
-          <g className="graph-edges graph-edges-cross" aria-hidden="true">
-            {crossEdges.map((edge) => renderEdge(edge))}
-          </g>
 
           {assignment && [...tableCounts.entries()].map(([tableId, count]) => {
             const centre = centres.get(tableId);
@@ -619,15 +587,23 @@ export default function ForceGraph({ guests, tables, assignment, resolveRevision
             );
           })}
 
-          <g className="graph-edges graph-edges-local" aria-hidden="true">
-            {localEdges.map((edge) => renderEdge(edge))}
+          <g className="graph-edges" aria-hidden="true">
+            {edges.map((edge) => {
+              const source = positionById.get(edge.source);
+              const target = positionById.get(edge.target);
+              if (!source || !target) return null;
+              const key = edgeKey(edge);
+              const isActive = linkedEdgeKeys ? linkedEdgeKeys.has(key) : false;
+              const isMuted = Boolean(activeId) && !isActive;
+              return (
+                <path
+                  key={key}
+                  d={edgePath(source, target)}
+                  className={`graph-edge ${edge.kind}${isActive ? ' is-active' : ''}${isMuted ? ' is-muted' : ''}`}
+                />
+              );
+            })}
           </g>
-
-          {activeId && (
-            <g className="graph-edges graph-edges-active" aria-hidden="true">
-              {crossEdges.filter((edge) => linkedEdgeKeys?.has(edgeKey(edge))).map((edge) => renderEdge(edge, true))}
-            </g>
-          )}
 
           <g className="graph-nodes">
             {positions.map((node) => {
