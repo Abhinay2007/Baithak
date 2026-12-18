@@ -1370,6 +1370,10 @@ select:focus-visible,
 .movement-summary-zero::before { background: #43835d; box-shadow: 0 0 0 4px rgba(67, 131, 93, .12); }
 .movement-summary-changed { border-color: rgba(195, 134, 32, .35); color: #6f4c12; background: rgba(255, 248, 233, .92); }
 .movement-summary-changed::before { background: #c38620; box-shadow: 0 0 0 4px rgba(195, 134, 32, .14); }
+.seating-report { margin-top: 24px; }
+.seating-report .panel-heading { margin-bottom: 8px; }
+.report-description { margin: 0; color: var(--muted, #666f68); font-size: 13px; line-height: 1.6; }
+.report-text { margin-top: 18px; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: #fffdf8; color: #38443d; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Footer */
 .page-footer { position: relative; z-index: 1; padding: 4px 0 32px; }

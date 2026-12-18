@@ -6,10 +6,12 @@ import '@fontsource-variable/fraunces/wght-italic.css';
 import '@fontsource-variable/manrope';
 import './style.css';
 import LandingPage from './LandingPage.jsx';
+import SeatingReport from './SeatingReport.jsx';
 
 const ForceGraph = lazy(() => import('./ForceGraph.jsx'));
 const ThreeBackground = lazy(() => import('./ThreeBackground.jsx'));
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8085';
+const SOLVE_CONSTRAINTS = { mustSitWithWeight: 10, zonePreferenceWeight: 3, zoneTagPreferences: {} };
 const CSV_EXAMPLE = 'id,name,household,wheelchairAccess,mustSitWith,avoid,avoidZone\nguest-1,Asha Mehta,Mehta family,false,,,\nguest-2,Rohan Mehta,Mehta family,true,,guest-1,';
 
 const ICON_PATHS = {
@@ -492,11 +494,7 @@ function PlannerApp({ onHome }) {
         body: JSON.stringify({
           guests,
           tables: tablePlan,
-          constraints: {
-            mustSitWithWeight: 10,
-            zonePreferenceWeight: 3,
-            zoneTagPreferences: {},
-          },
+          constraints: SOLVE_CONSTRAINTS,
         }),
       });
       if (!response.ok) {
@@ -512,7 +510,8 @@ function PlannerApp({ onHome }) {
       }
       const assignment = await response.json();
       if (!Array.isArray(assignment)) throw new Error('The solver returned an unexpected response.');
-      setResult({ assignment, tables: tablePlan, guests: [...guests] });
+      setResult({ assignment, tables: tablePlan, guests: [...guests], constraints: SOLVE_CONSTRAINTS,
+        moved: null, previousAssignment: null });
       setApiStatus('Backend connected · solve complete');
     } catch (error) {
       setSolveError(error.message || 'Could not reach the backend.');
@@ -563,7 +562,8 @@ function PlannerApp({ onHome }) {
       }
       const updatedGuests = [...result.guests, guest];
       setGuests(updatedGuests);
-      setResult({ ...result, assignment: resolved.assignment, guests: updatedGuests });
+      setResult({ ...result, assignment: resolved.assignment, guests: updatedGuests,
+        moved: resolved.moved, previousAssignment: result.assignment });
       setLastMovedIds(resolved.moved);
       setResolveRevision((revision) => revision + 1);
       setMovementSummary({ moved: resolved.moved.length, total: updatedGuests.length });
@@ -1103,6 +1103,7 @@ function PlannerApp({ onHome }) {
                 </div>
               )}
             </section>
+            <SeatingReport key={resolveRevision} apiBase={API_BASE} plan={result} />
           </>
         )}
       </main>

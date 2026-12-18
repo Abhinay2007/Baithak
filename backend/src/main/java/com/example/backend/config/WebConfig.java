@@ -28,6 +28,7 @@ public class WebConfig implements WebMvcConfigurer {
                 .allowedOrigins(allowedOrigins.toArray(String[]::new))
                 .allowedMethods("GET", "POST", "OPTIONS")
                 .allowedHeaders("Content-Type", "Accept")
+                .exposedHeaders("X-Sarvam-Completion-Id")
                 .maxAge(3600);
     }
 }

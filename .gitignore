@@ -34,3 +34,6 @@ coverage/
 Thumbs.db
 
 AGENTS.md
+
+# Local API credentials
+/backend/secrets.properties

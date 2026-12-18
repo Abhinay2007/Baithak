@@ -11,11 +11,18 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ProblemDetail> handleStatus(ResponseStatusException exception) {
+        String detail = exception.getReason() == null ? "Request failed" : exception.getReason();
+        return problem(HttpStatus.valueOf(exception.getStatusCode().value()), detail);
+    }
+
     @ExceptionHandler(InvalidSeatingRequestException.class)
     public ResponseEntity<ProblemDetail> handleInvalidRequest(InvalidSeatingRequestException exception) {
         return problem(HttpStatus.BAD_REQUEST, exception.getMessage());
