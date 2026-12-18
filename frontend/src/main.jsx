@@ -1,9 +1,11 @@
-import React, { Component, lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import React, { Component, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import '@fontsource-variable/fraunces';
 import '@fontsource-variable/fraunces/wght-italic.css';
 import '@fontsource-variable/manrope';
 import './style.css';
+import LandingPage from './LandingPage.jsx';
 
 const ForceGraph = lazy(() => import('./ForceGraph.jsx'));
 const ThreeBackground = lazy(() => import('./ThreeBackground.jsx'));
@@ -273,7 +275,7 @@ function parseGuestsCsv(text) {
   return guests;
 }
 
-function App() {
+function PlannerApp({ onHome }) {
   const [guests, setGuests] = useState([]);
   const [csvText, setCsvText] = useState('');
   const [csvView, setCsvView] = useState('text');
@@ -609,7 +611,17 @@ function App() {
 
       <header className="topbar">
         <div className="topbar-inner">
-          <a className="brand" href="#top" aria-label="Baithak home">
+          <a
+            className="brand"
+            href="#top"
+            aria-label="Baithak home"
+            onClick={(event) => {
+              if (onHome) {
+                event.preventDefault();
+                onHome();
+              }
+            }}
+          >
             <span className="brand-mark" aria-hidden="true">B</span>
             <span className="brand-copy">
               <span className="brand-name">Baithak</span>
@@ -1101,6 +1113,127 @@ function App() {
         </div>
       </footer>
     </div>
+  );
+}
+
+const EASE_IN_OUT = [0.65, 0, 0.35, 1];
+
+function App() {
+  const reduceMotion = useReducedMotion();
+  const [view, setView] = useState(() => (window.location.hash === '#planner' ? 'app' : 'landing'));
+  // 'hidden' → 'in' (curtain sweeps in) → 'out' (curtain lifts over the planner)
+  const [curtain, setCurtain] = useState('hidden');
+  const timers = useRef([]);
+  const transitionRef = useRef(false);
+
+  useEffect(() => {
+    const syncView = () => setView(window.location.hash === '#planner' ? 'app' : 'landing');
+    window.addEventListener('popstate', syncView);
+    window.addEventListener('hashchange', syncView);
+    return () => {
+      window.removeEventListener('popstate', syncView);
+      window.removeEventListener('hashchange', syncView);
+    };
+  }, []);
+
+  useEffect(() => {
+    timers.current.forEach(clearTimeout);
+    return () => timers.current.forEach(clearTimeout);
+  }, []);
+
+  useEffect(() => {
+    document.title = view === 'landing'
+      ? 'Baithak — Seating for 400, without the family drama'
+      : 'Baithak — Wedding seating planner';
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', view === 'landing' ? '#111b18' : '#f5eee3');
+    }
+  }, [view]);
+
+  const goToPlanner = () => {
+    if (curtain !== 'hidden' || transitionRef.current) return;
+    if (reduceMotion) {
+      window.history.pushState({}, '', '#planner');
+      setView('app');
+      window.scrollTo(0, 0);
+      return;
+    }
+    transitionRef.current = true;
+    setCurtain('in');
+    timers.current.push(setTimeout(() => {
+      window.history.pushState({}, '', '#planner');
+      setView('app');
+      window.scrollTo(0, 0);
+      setCurtain('out');
+    }, 470));
+    timers.current.push(setTimeout(() => {
+      setCurtain('hidden');
+      transitionRef.current = false;
+    }, 1040));
+  };
+
+  const goToLanding = () => {
+    timers.current.forEach(clearTimeout);
+    transitionRef.current = false;
+    setCurtain('hidden');
+    if (window.location.hash) {
+      window.history.pushState({}, '', window.location.pathname + window.location.search);
+    }
+    setView('landing');
+    window.scrollTo(0, 0);
+  };
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <AnimatePresence mode="wait" initial={false}>
+        {view === 'landing' ? (
+          <motion.div
+            key="landing"
+            initial={false}
+            exit={{ opacity: 0, transition: { duration: reduceMotion ? 0.01 : 0.32, ease: EASE_IN_OUT } }}
+          >
+            <LandingPage onTry={goToPlanner} />
+          </motion.div>
+        ) : (
+          <motion.div
+            key="planner"
+            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: reduceMotion ? 0.01 : 0.5, ease: [0.22, 1, 0.36, 1], delay: reduceMotion ? 0 : 0.05 }}
+          >
+            <PlannerApp onHome={goToLanding} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {curtain !== 'hidden' && (
+        <div className={`lp-curtain${curtain === 'out' ? ' is-leaving' : ''}`} aria-hidden="true">
+          {[0, 1, 2, 3].map((panel) => (
+            <motion.span
+              key={panel}
+              className={`lp-curtain-panel lp-curtain-panel-${panel}`}
+              initial={{ scaleY: 0 }}
+              animate={{ scaleY: curtain === 'out' ? 0 : 1 }}
+              transition={{
+                duration: reduceMotion ? 0.01 : 0.44,
+                ease: EASE_IN_OUT,
+                delay: reduceMotion ? 0 : curtain === 'out' ? panel * 0.05 : (3 - panel) * 0.04,
+              }}
+              style={{ transformOrigin: curtain === 'out' ? 'top center' : 'bottom center' }}
+            />
+          ))}
+          <motion.span
+            className="lp-curtain-mark"
+            initial={{ opacity: 0, scale: 0.85 }}
+            animate={{ opacity: curtain === 'out' ? 0 : 1, scale: 1 }}
+            transition={{ duration: reduceMotion ? 0.01 : 0.28, delay: curtain === 'in' && !reduceMotion ? 0.16 : 0 }}
+          >
+            B
+          </motion.span>
+        </div>
+      )}
+    </MotionConfig>
   );
 }
 
