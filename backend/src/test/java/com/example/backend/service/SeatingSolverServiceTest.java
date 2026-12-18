@@ -140,6 +140,75 @@ class SeatingSolverServiceTest {
     }
 
     @Test
+    void keepsOneSidedMustSitWithPairTogether() {
+        SeatingSolverService service = new SeatingSolverService();
+        Guest guestA = new Guest("guest-a", "Guest A", "Family", false,
+                List.of("guest-b"), List.of());
+        Guest guestB = new Guest("guest-b", "Guest B", "Family", false,
+                List.of(), List.of());
+        List<Table> tables = List.of(
+                new Table("table-0", 2, "warm"),
+                new Table("table-1", 2, "near-door")
+        );
+
+        List<Assignment> result = service.solve(new SolveRequest(
+                List.of(guestA, guestB), tables, SolveConstraints.defaults()));
+        Map<String, String> tableByGuest = result.stream().collect(Collectors.toMap(
+                Assignment::guestId, Assignment::tableId));
+
+        assertEquals(tableByGuest.get("guest-a"), tableByGuest.get("guest-b"));
+    }
+
+    @Test
+    void matchesZonePreferenceCaseInsensitively() {
+        SeatingSolverService service = new SeatingSolverService();
+        Guest guest = new Guest("guest", "Guest", "Family", false,
+                List.of(), List.of());
+        List<Table> tables = List.of(
+                new Table("warm-table", 1, "warm"),
+                new Table("door-table", 1, "near-door")
+        );
+        SolveConstraints constraints = new SolveConstraints(0, 3, Map.of("guest", "WARM"));
+
+        Assignment assignment = service.solve(new SolveRequest(
+                List.of(guest), tables, constraints)).get(0);
+
+        assertEquals("warm-table", assignment.tableId());
+    }
+
+    @Test
+    void matchesAvoidZoneCaseInsensitively() {
+        SeatingSolverService service = new SeatingSolverService();
+        Guest guest = new Guest("guest", "Guest", "Family", false,
+                List.of(), List.of(), " NEAR-DOOR ");
+        List<Table> tables = List.of(
+                new Table("warm-table", 1, "warm"),
+                new Table("door-table", 1, "near-door")
+        );
+
+        Assignment assignment = service.solve(new SolveRequest(
+                List.of(guest), tables, SolveConstraints.defaults())).get(0);
+
+        assertEquals("warm-table", assignment.tableId());
+    }
+
+    @Test
+    void matchesWheelchairAccessibleZoneCaseInsensitively() {
+        SeatingSolverService service = new SeatingSolverService();
+        Guest guest = new Guest("guest", "Guest", "Family", true,
+                List.of(), List.of());
+        List<Table> tables = List.of(
+                new Table("accessible-table", 1, "Wheelchair-Accessible"),
+                new Table("warm-table", 1, "warm")
+        );
+
+        Assignment assignment = service.solve(new SolveRequest(
+                List.of(guest), tables, SolveConstraints.defaults())).get(0);
+
+        assertEquals("accessible-table", assignment.tableId());
+    }
+
+    @Test
     void assignsTwentyGuestsWithoutViolatingHardConstraints() {
         SeatingSolverService service = new SeatingSolverService();
         List<Guest> guests = new ArrayList<>();

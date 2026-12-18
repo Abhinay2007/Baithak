@@ -94,6 +94,29 @@ class SeatingSolverServiceValidationTest {
     }
 
     @Test
+    void rejectsContradictoryAvoidAndMustSitRules() {
+        Guest first = new Guest("g1", "Guest 1", "Household", false,
+                List.of(), List.of("g2"));
+        Guest second = new Guest("g2", "Guest 2", "Household", false,
+                List.of("g1"), List.of());
+        InvalidSeatingRequestException exception = assertThrows(
+                InvalidSeatingRequestException.class,
+                () -> service.solve(new SolveRequest(List.of(first, second),
+                        List.of(new Table("t1", 4, "warm")), null)));
+        assertTrue(exception.getMessage().contains("cannot both avoid and must sit with"));
+    }
+
+    @Test
+    void rejectsContradictoryRulesOnTheSameGuest() {
+        Guest guest = new Guest("g1", "Guest 1", "Household", false,
+                List.of("g2"), List.of("g2"));
+        Guest other = guest("g2");
+        assertThrows(InvalidSeatingRequestException.class,
+                () -> service.solve(new SolveRequest(List.of(guest, other),
+                        List.of(new Table("t1", 4, "warm")), null)));
+    }
+
+    @Test
     void guestListsAreDefensivelyCopiedAndUnmodifiable() {
         List<String> mustSitWith = new ArrayList<>(List.of("g2"));
         List<String> avoid = new ArrayList<>(List.of("g3"));

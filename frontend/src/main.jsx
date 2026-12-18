@@ -30,6 +30,25 @@ const ICON_PATHS = {
       <path d="M5 12h14" />
     </>
   ),
+  close: (
+    <>
+      <path d="M6 6l12 12" />
+      <path d="M18 6 6 18" />
+    </>
+  ),
+  table: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 10h18" />
+      <path d="M9 4v16" />
+    </>
+  ),
+  edit: (
+    <>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </>
+  ),
   spark: (
     <>
       <path d="m12 3 1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3Z" />
@@ -165,6 +184,44 @@ function splitIds(value) {
   return value ? value.split(/[;|]/).map((part) => part.trim()).filter(Boolean) : [];
 }
 
+const CSV_COLUMN_LABELS = {
+  id: 'ID',
+  name: 'Guest',
+  household: 'Household',
+  wheelchairaccess: 'Wheelchair',
+  mustsitwith: 'Must sit with',
+  avoid: 'Avoid',
+  avoidzone: 'Avoid zone',
+};
+
+function csvHeaderKey(header) {
+  return String(header || '').toLowerCase().replace(/[\s_-]/g, '');
+}
+
+function csvColumnLabel(header, index) {
+  return CSV_COLUMN_LABELS[csvHeaderKey(header)] || String(header || '').trim() || `Column ${index + 1}`;
+}
+
+function CsvCell({ header, value }) {
+  const key = csvHeaderKey(header);
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return <span className="csv-empty">—</span>;
+  if (key === 'wheelchairaccess') {
+    const needsAccess = ['true', 'yes', '1', 'y'].includes(trimmed.toLowerCase());
+    return <span className={`csv-flag${needsAccess ? ' yes' : ''}`}>{needsAccess ? 'Yes' : 'No'}</span>;
+  }
+  if (key === 'mustsitwith' || key === 'avoid') {
+    const ids = trimmed.split(/[;|]/).map((part) => part.trim()).filter(Boolean);
+    return (
+      <span className="csv-id-list">
+        {ids.map((id, index) => <span className="csv-id-chip" key={`${id}-${index}`}>{id}</span>)}
+      </span>
+    );
+  }
+  if (key === 'avoidzone') return <span className="csv-zone">{trimmed}</span>;
+  return trimmed;
+}
+
 function makeGuestId(name, index) {
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   return slug ? `${slug}-${index + 1}` : `guest-${index + 1}`;
@@ -219,6 +276,8 @@ function parseGuestsCsv(text) {
 function App() {
   const [guests, setGuests] = useState([]);
   const [csvText, setCsvText] = useState('');
+  const [csvView, setCsvView] = useState('text');
+  const [csvFileName, setCsvFileName] = useState('');
   const [apiStatus, setApiStatus] = useState('Checking backend…');
   const [csvError, setCsvError] = useState('');
   const [solveError, setSolveError] = useState('');
@@ -242,6 +301,12 @@ function App() {
     () => makeTables(tableCount, tableCapacity, accessibleTableCount),
     [tableCount, tableCapacity, accessibleTableCount],
   );
+  const csvPreview = useMemo(() => {
+    if (!csvText.trim()) return null;
+    const rows = splitCsv(csvText);
+    if (rows.length === 0) return null;
+    return { headers: rows[0], rows: rows.slice(1) };
+  }, [csvText]);
   const [pairKind, setPairKind] = useState('avoid');
   const [pairGuestA, setPairGuestA] = useState('');
   const [pairGuestB, setPairGuestB] = useState('');
@@ -263,10 +328,41 @@ function App() {
       .catch(() => setApiStatus('Backend unavailable · start Spring Boot to solve'));
   }, []);
 
-  const ruleCount = useMemo(
-    () => guests.reduce((total, guest) => total + (guest.avoid?.length || 0) + (guest.mustSitWith?.length || 0), 0) / 2,
-    [guests],
-  );
+  const seatingRules = useMemo(() => {
+    const guestNames = new Map(guests.map((guest) => [guest.id, guest.name]));
+    const rules = new Map();
+    const addRelation = (guestId, relatedId, kind) => {
+      if (!guestId || !relatedId || guestId === relatedId) return;
+      const firstId = guestId < relatedId ? guestId : relatedId;
+      const secondId = guestId < relatedId ? relatedId : guestId;
+      const key = `${firstId}\u0000${secondId}`;
+      let rule = rules.get(key);
+      if (!rule) {
+        rule = {
+          key,
+          firstId,
+          secondId,
+          firstName: guestNames.get(firstId) || `Unknown guest (${firstId})`,
+          secondName: guestNames.get(secondId) || `Unknown guest (${secondId})`,
+          kinds: new Set(),
+        };
+        rules.set(key, rule);
+      }
+      rule.kinds.add(kind);
+    };
+    guests.forEach((guest) => {
+      (guest.avoid || []).forEach((relatedId) => addRelation(guest.id, relatedId, 'avoid'));
+      (guest.mustSitWith || []).forEach((relatedId) => addRelation(guest.id, relatedId, 'mustSitWith'));
+    });
+    return [...rules.values()]
+      .map((rule) => {
+        const kinds = ['avoid', 'mustSitWith'].filter((kind) => rule.kinds.has(kind));
+        return { ...rule, kinds, conflict: kinds.length > 1 };
+      })
+      .sort((left, right) => left.firstName.localeCompare(right.firstName)
+        || left.secondName.localeCompare(right.secondName));
+  }, [guests]);
+  const conflictingRuleCount = seatingRules.filter((rule) => rule.conflict).length;
 
   function handleCsvLoad(event) {
     event.preventDefault();
@@ -279,8 +375,10 @@ function App() {
       setGuests(parsed);
       setPairGuestA(parsed[0]?.id || '');
       setPairGuestB(parsed[1]?.id || '');
+      if (csvText.trim()) setCsvView('table');
     } catch (error) {
       setCsvError(error.message);
+      setCsvView('text');
     }
   }
 
@@ -288,9 +386,19 @@ function App() {
     const file = event.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => setCsvText(String(reader.result || ''));
+    reader.onload = () => {
+      setCsvText(String(reader.result || ''));
+      setCsvFileName(file.name);
+      setCsvView('table');
+      setCsvError('');
+    };
     reader.readAsText(file);
     event.target.value = '';
+  }
+
+  function handleCsvTextChange(event) {
+    setCsvText(event.target.value);
+    setCsvFileName('');
   }
 
   function toggleWheelchair(guestId) {
@@ -301,21 +409,53 @@ function App() {
     setMovementSummary(null);
   }
 
+  function clearSolvedPlan() {
+    setResult(null);
+    setMovementSummary(null);
+    setLastMovedIds([]);
+    setResolveRevision(0);
+    setSolveError('');
+    setResolveError('');
+  }
+
+  function updatePairRule(firstId, secondId, field) {
+    setGuests((current) => current.map((guest) => {
+      let relatedId = null;
+      if (guest.id === firstId) relatedId = secondId;
+      else if (guest.id === secondId) relatedId = firstId;
+      if (!relatedId) return guest;
+      const nextAvoid = (guest.avoid || []).filter((id) => id !== relatedId);
+      const nextMustSitWith = (guest.mustSitWith || []).filter((id) => id !== relatedId);
+      if (field === 'avoid') nextAvoid.push(relatedId);
+      else nextMustSitWith.push(relatedId);
+      return { ...guest, avoid: nextAvoid, mustSitWith: nextMustSitWith };
+    }));
+    clearSolvedPlan();
+  }
+
+  function removePair(firstId, secondId) {
+    setGuests((current) => current.map((guest) => {
+      let relatedId = null;
+      if (guest.id === firstId) relatedId = secondId;
+      else if (guest.id === secondId) relatedId = firstId;
+      if (!relatedId) return guest;
+      const currentAvoid = guest.avoid || [];
+      const currentMustSitWith = guest.mustSitWith || [];
+      const nextAvoid = currentAvoid.filter((id) => id !== relatedId);
+      const nextMustSitWith = currentMustSitWith.filter((id) => id !== relatedId);
+      if (nextAvoid.length === currentAvoid.length && nextMustSitWith.length === currentMustSitWith.length) {
+        return guest;
+      }
+      return { ...guest, avoid: nextAvoid, mustSitWith: nextMustSitWith };
+    }));
+    clearSolvedPlan();
+  }
+
   function addPair(event) {
     event.preventDefault();
     if (!pairGuestA || !pairGuestB || pairGuestA === pairGuestB) return;
     const field = pairKind === 'avoid' ? 'avoid' : 'mustSitWith';
-    setGuests((current) => current.map((guest) => {
-      if (guest.id === pairGuestA && !guest[field].includes(pairGuestB)) {
-        return { ...guest, [field]: [...guest[field], pairGuestB] };
-      }
-      if (guest.id === pairGuestB && !guest[field].includes(pairGuestA)) {
-        return { ...guest, [field]: [...guest[field], pairGuestA] };
-      }
-      return guest;
-    }));
-    setResult(null);
-    setMovementSummary(null);
+    updatePairRule(pairGuestA, pairGuestB, field);
   }
 
   async function solve(event) {
@@ -522,15 +662,73 @@ function App() {
               <span className="count-badge">{guests.length} loaded</span>
             </div>
 
-            <label className="field-label" htmlFor="guest-csv">Paste guest CSV</label>
-            <textarea
-              id="guest-csv"
-              className="csv-input"
-              value={csvText}
-              onChange={(event) => setCsvText(event.target.value)}
-              placeholder={CSV_EXAMPLE}
-              spellCheck="false"
-            />
+            <label className="field-label" htmlFor={csvPreview && csvView === 'table' ? undefined : 'guest-csv'}>Paste guest CSV</label>
+            {csvPreview && csvView === 'table' ? (
+              <div className="csv-preview">
+                <div className="csv-preview-bar">
+                  <div className="csv-preview-meta">
+                    <span className="csv-file-chip" title={csvFileName || 'CSV table preview'}>
+                      <Icon name="table" size={13} />
+                      {csvFileName || 'Pasted CSV'}
+                    </span>
+                    <span>{csvPreview.rows.length} {csvPreview.rows.length === 1 ? 'row' : 'rows'} · {csvPreview.headers.length} columns</span>
+                    <span className="csv-swipe-hint">Swipe table →</span>
+                  </div>
+                  <button type="button" className="csv-view-button" onClick={() => setCsvView('text')}>
+                    <Icon name="edit" size={13} />
+                    Edit CSV
+                  </button>
+                </div>
+                <div className="csv-table-scroll" role="region" aria-label="CSV table preview" tabIndex={0}>
+                  <table className="csv-table">
+                    <thead>
+                      <tr>
+                        <th className="csv-row-number" scope="col">#</th>
+                        {csvPreview.headers.map((header, index) => (
+                          <th key={`${header}-${index}`} scope="col">{csvColumnLabel(header, index)}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {csvPreview.rows.length === 0 ? (
+                        <tr>
+                          <td className="csv-table-empty" colSpan={csvPreview.headers.length + 1}>No data rows yet. Add guest rows below the header.</td>
+                        </tr>
+                      ) : csvPreview.rows.map((row, rowIndex) => (
+                        <tr key={rowIndex}>
+                          <td className="csv-row-number">{rowIndex + 1}</td>
+                          {csvPreview.headers.map((header, colIndex) => (
+                            <td key={`${rowIndex}-${colIndex}`} title={row[colIndex] || ''}>
+                              <CsvCell header={header} value={row[colIndex] || ''} />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <>
+                <textarea
+                  id="guest-csv"
+                  className="csv-input"
+                  value={csvText}
+                  onChange={handleCsvTextChange}
+                  placeholder={CSV_EXAMPLE}
+                  spellCheck="false"
+                />
+                {csvPreview && (
+                  <div className="csv-text-footer">
+                    <span>{csvPreview.rows.length} {csvPreview.rows.length === 1 ? 'row' : 'rows'} ready to preview</span>
+                    <button type="button" className="csv-view-button" onClick={() => setCsvView('table')}>
+                      <Icon name="table" size={13} />
+                      Table preview
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
             <div className="field-help">Columns: id, name, household, wheelchairAccess, mustSitWith, avoid, avoidZone (optional). Separate relationship IDs with semicolons.</div>
             <div className="csv-actions">
               <button className="button button-secondary" type="button" onClick={() => document.getElementById('csv-file').click()}>
@@ -596,7 +794,7 @@ function App() {
                     <h2 id="rules-title">Seating rules</h2>
                   </div>
                 </div>
-                <span className="count-badge">{Math.floor(ruleCount)} pairs</span>
+                <span className="count-badge">{seatingRules.length} {seatingRules.length === 1 ? 'pair' : 'pairs'}</span>
               </div>
 
               <div className="pair-form">
@@ -626,6 +824,71 @@ function App() {
                   Add pair rule
                 </button>
               </div>
+
+              <div className="rule-list-header">
+                <span>Applied rules</span>
+                {conflictingRuleCount > 0 && (
+                  <span className="rule-conflict-count">
+                    <Icon name="alert" size={12} />
+                    {conflictingRuleCount} conflict{conflictingRuleCount === 1 ? '' : 's'}
+                  </span>
+                )}
+              </div>
+              {seatingRules.length === 0 ? (
+                <p className="rule-empty">No pair rules yet. Choose two guests above to add one.</p>
+              ) : (
+                <ul className="rule-list" aria-label="Applied pair rules">
+                  {seatingRules.map((rule) => {
+                    const hasAvoid = rule.kinds.includes('avoid');
+                    const hasTogether = rule.kinds.includes('mustSitWith');
+                    const pairLabel = `${rule.firstName} and ${rule.secondName}`;
+                    return (
+                      <li className={rule.conflict ? 'rule-item conflict' : 'rule-item'} key={rule.key}>
+                        <div className="rule-copy">
+                          <strong>{rule.firstName}<span aria-hidden="true"> · </span>{rule.secondName}</strong>
+                          {rule.conflict && (
+                            <span className="rule-warning">
+                              <Icon name="alert" size={12} />
+                              Conflicting rules — choose one
+                            </span>
+                          )}
+                        </div>
+                        <div className="rule-controls">
+                          <div className="rule-toggle" role="group" aria-label={`Seating rule for ${pairLabel}`}>
+                            <button
+                              type="button"
+                              className={hasAvoid ? 'rule-type avoid active' : 'rule-type avoid'}
+                              aria-pressed={hasAvoid}
+                              onClick={() => updatePairRule(rule.firstId, rule.secondId, 'avoid')}
+                            >
+                              <i className="legend-dot avoid" aria-hidden="true" />
+                              Apart
+                            </button>
+                            <button
+                              type="button"
+                              className={hasTogether ? 'rule-type mustSitWith active' : 'rule-type mustSitWith'}
+                              aria-pressed={hasTogether}
+                              onClick={() => updatePairRule(rule.firstId, rule.secondId, 'mustSitWith')}
+                            >
+                              <i className="legend-dot together" aria-hidden="true" />
+                              Together
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            className="rule-remove"
+                            aria-label={`Remove rule between ${pairLabel}`}
+                            title="Remove rule"
+                            onClick={() => removePair(rule.firstId, rule.secondId)}
+                          >
+                            <Icon name="close" size={14} />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
 
               <div className="rule-legend">
                 <span><i className="legend-dot avoid" />Keep apart</span>

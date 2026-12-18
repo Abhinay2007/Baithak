@@ -19,14 +19,18 @@ import com.google.ortools.sat.CpSolverStatus;
 import com.google.ortools.sat.IntVar;
 import com.google.ortools.sat.LinearExpr;
 import com.google.ortools.sat.LinearExprBuilder;
+import com.google.ortools.util.Domain;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -38,8 +42,8 @@ public class SeatingSolverService {
     private static final int MAX_OBJECTIVE_WEIGHT = 1_000_000;
     private static final int AVOID_ZONE_PRIORITY_MULTIPLIER = 100;
     private static final int SOLVER_RANDOM_SEED = 42;
-    private static final int SOLVER_SEARCH_WORKERS = Math.max(
-            1, Math.min(MAX_SEARCH_WORKERS, Runtime.getRuntime().availableProcessors()));
+    private static final int SOLVER_SEARCH_WORKERS = Math.max(1, Math.min(MAX_SEARCH_WORKERS, Runtime.getRuntime().availableProcessors()));
+    private static final String WHEELCHAIR_ACCESSIBLE_ZONE = "wheelchair-accessible";
     private static final SolveConstraints DEFAULT_CONSTRAINTS = SolveConstraints.defaults();
     private SolveRequest lastSuccessfulSolve;
 
@@ -62,14 +66,32 @@ public class SeatingSolverService {
             throw invalid("Resolve request must include currentAssignment and one guest");
         }
 
+        Map<String, String> previousTables = extractPreviousTables(request.currentAssignment());
+        validateCurrentAssignmentCoversSolvedGuests(previousTables);
+
+        List<Guest> updatedGuests = mergeGuest(lastSuccessfulSolve.guests(), request.guest());
+        SolveRequest updatedRequest = new SolveRequest(
+                List.copyOf(updatedGuests),
+                lastSuccessfulSolve.tables(),
+                lastSuccessfulSolve.constraints());
+        List<Assignment> assignment = solveInternal(updatedRequest, previousTables);
+        List<String> moved = findMovedGuests(assignment, previousTables);
+        lastSuccessfulSolve = updatedRequest;
+        return new ResolveResponse(assignment, List.copyOf(moved));
+    }
+
+    private Map<String, String> extractPreviousTables(List<Assignment> currentAssignment) {
         Map<String, String> previousTables = new HashMap<>();
-        for (Assignment assignment : request.currentAssignment()) {
+        for (Assignment assignment : currentAssignment) {
             if (assignment == null || assignment.guestId() == null || assignment.tableId() == null
                     || previousTables.putIfAbsent(assignment.guestId(), assignment.tableId()) != null) {
                 throw invalid("Current assignment contains an invalid or duplicate guest id");
             }
         }
+        return previousTables;
+    }
 
+    private void validateCurrentAssignmentCoversSolvedGuests(Map<String, String> previousTables) {
         Set<String> oldGuestIds = new HashSet<>();
         for (Guest guest : lastSuccessfulSolve.guests()) {
             oldGuestIds.add(guest.id());
@@ -82,26 +104,22 @@ public class SeatingSolverService {
                 throw invalid("Current assignment contains unknown guest " + assignedGuestId);
             }
         }
+    }
 
-        List<Guest> updatedGuests = new ArrayList<>(lastSuccessfulSolve.guests());
-        int changedGuestIndex = -1;
+    private static List<Guest> mergeGuest(List<Guest> solvedGuests, Guest updatedGuest) {
+        List<Guest> updatedGuests = new ArrayList<>(solvedGuests);
         for (int i = 0; i < updatedGuests.size(); i++) {
-            if (updatedGuests.get(i).id().equals(request.guest().id())) {
-                changedGuestIndex = i;
-                break;
+            if (updatedGuests.get(i).id().equals(updatedGuest.id())) {
+                updatedGuests.set(i, updatedGuest);
+                return updatedGuests;
             }
         }
-        if (changedGuestIndex >= 0) {
-            updatedGuests.set(changedGuestIndex, request.guest());
-        } else {
-            updatedGuests.add(request.guest());
-        }
+        updatedGuests.add(updatedGuest);
+        return updatedGuests;
+    }
 
-        SolveRequest updatedRequest = new SolveRequest(
-                List.copyOf(updatedGuests),
-                lastSuccessfulSolve.tables(),
-                lastSuccessfulSolve.constraints());
-        List<Assignment> assignment = solveInternal(updatedRequest, previousTables);
+    private static List<String> findMovedGuests(List<Assignment> assignment,
+                                                Map<String, String> previousTables) {
         List<String> moved = new ArrayList<>();
         for (Assignment result : assignment) {
             String previousTable = previousTables.get(result.guestId());
@@ -109,8 +127,7 @@ public class SeatingSolverService {
                 moved.add(result.guestId());
             }
         }
-        lastSuccessfulSolve = updatedRequest;
-        return new ResolveResponse(assignment, List.copyOf(moved));
+        return moved;
     }
 
     private List<Assignment> solveInternal(SolveRequest request, Map<String, String> previousTables) {
@@ -127,39 +144,70 @@ public class SeatingSolverService {
         SolveConstraints constraints = request.constraints() == null
                 ? DEFAULT_CONSTRAINTS
                 : request.constraints();
-        Map<String, Integer> guestIndexes = new HashMap<>();
-        for (int i = 0; i < guests.size(); i++) {
-            guestIndexes.put(guests.get(i).id(), i);
-        }
-        Map<String, Integer> tableIndexes = new HashMap<>();
-        for (int i = 0; i < tables.size(); i++) {
-            tableIndexes.put(tables.get(i).id(), i);
-        }
+        Map<String, Integer> guestIndexes = indexGuestIds(guests);
+        Map<String, Integer> tableIndexes = indexTableIds(tables);
+        RelationshipRules relationships = collectRelationshipRules(guests, guestIndexes);
+        validateZonePreferences(constraints, guestIndexes);
 
         CpModel model = new CpModel();
-        IntVar[] assignedTable = new IntVar[guests.size()];
-        BoolVar[][] sitsAtTable = new BoolVar[guests.size()][tables.size()];
-        BoolVar[] tableUsed = new BoolVar[tables.size()];
+        DecisionVariables variables = createDecisionVariables(
+                model, guests, tables, previousTables, tableIndexes);
+        addCapacityConstraints(model, tables, variables.sitsAtTable(), variables.tableUsed());
+        if (previousTables.isEmpty()) {
+            addIdenticalTableSymmetryBreaking(model, tables, variables.sitsAtTable());
+        }
+        addAvoidConstraints(model, relationships.avoidPairs(), variables.assignedTable());
 
-        // Each guest has one integer decision variable whose value is the table index.
-        for (int guestIndex = 0; guestIndex < guests.size(); guestIndex++) {
+        LinearExprBuilder objective = LinearExpr.newBuilder();
+        long consolidationScale = (long) tables.size() + 1;
+        long avoidZoneWeight = avoidZoneWeight(constraints);
+        long mustSitRewardCount = addMustSitTerms(
+                model, variables, relationships.mustSitPairs(), constraints, objective, consolidationScale);
+        long zoneRewardCount = addZonePreferenceTerms(
+                model, guestIndexes, tables, variables, constraints, objective, consolidationScale);
+        long avoidZoneRewardCount = addAvoidZoneTerms(
+                model, guests, tables, variables, avoidZoneWeight, objective, consolidationScale);
+
+        if (!previousTables.isEmpty()) {
+            long maxSoftReward = mustSitRewardCount * constraints.mustSitWithWeight()
+                    + zoneRewardCount * constraints.zonePreferenceWeight()
+                    + avoidZoneRewardCount * avoidZoneWeight;
+            long movePenaltyWeight = maxSoftReward * consolidationScale + tables.size() + 1;
+            addMovePenaltyTerms(model, guests, previousTables, tableIndexes,
+                    variables.assignedTable(), objective, movePenaltyWeight);
+        }
+        addTableConsolidationTerms(variables.tableUsed(), objective);
+        model.maximize(objective);
+
+        return runSolver(model, guests, tables, variables.assignedTable());
+    }
+
+    private static DecisionVariables createDecisionVariables(CpModel model,
+                                                             List<Guest> guests,
+                                                             List<Table> tables,
+                                                             Map<String, String> previousTables,
+                                                             Map<String, Integer> tableIndexes) {
+        int guestCount = guests.size();
+        int tableCount = tables.size();
+        IntVar[] assignedTable = new IntVar[guestCount];
+        BoolVar[][] sitsAtTable = new BoolVar[guestCount][tableCount];
+        BoolVar[] tableUsed = new BoolVar[tableCount];
+
+        for (int guestIndex = 0; guestIndex < guestCount; guestIndex++) {
             Guest guest = guests.get(guestIndex);
-            List<Integer> allowedTables = new ArrayList<>();
-            for (int tableIndex = 0; tableIndex < tables.size(); tableIndex++) {
-                Table table = tables.get(tableIndex);
-                if (!guest.wheelchairAccess() || isWheelchairAccessible(table)) {
-                    allowedTables.add(tableIndex);
-                }
-            }
-            if (allowedTables.isEmpty()) {
+            boolean[] allowed = allowedTables(guest, tables);
+            List<Integer> allowedTableIndexes = allowedTableIndexes(allowed);
+            if (allowedTableIndexes.isEmpty()) {
                 throw new NoFeasibleSeatingException(
                         "No wheelchair-accessible table is available for guest " + guest.id());
             }
 
-            assignedTable[guestIndex] = model.newIntVarFromDomain(
-                    com.google.ortools.util.Domain.fromValues(
-                            allowedTables.stream().mapToLong(Integer::longValue).toArray()),
+            IntVar assignment = model.newIntVarFromDomain(
+                    Domain.fromValues(allowedTableIndexes.stream()
+                            .mapToLong(Integer::longValue)
+                            .toArray()),
                     "guest_" + guestIndex + "_table");
+            assignedTable[guestIndex] = assignment;
 
             String previousTableId = previousTables.get(guest.id());
             if (previousTableId != null) {
@@ -167,99 +215,149 @@ public class SeatingSolverService {
                 if (previousTableIndex == null) {
                     throw invalid("Current assignment references unknown table " + previousTableId);
                 }
-                model.addHint(assignedTable[guestIndex], previousTableIndex);
+                if (allowed[previousTableIndex]) {
+                    model.addHint(assignment, previousTableIndex);
+                }
             }
 
-            for (int tableIndex = 0; tableIndex < tables.size(); tableIndex++) {
-                BoolVar isAtTable = model.newBoolVar("guest_" + guestIndex + "_at_table_" + tableIndex);
-                sitsAtTable[guestIndex][tableIndex] = isAtTable;
-                model.addEquality(assignedTable[guestIndex], tableIndex).onlyEnforceIf(isAtTable);
-                model.addDifferent(assignedTable[guestIndex], tableIndex).onlyEnforceIf(isAtTable.not());
+            BoolVar[] row = new BoolVar[tableCount];
+            LinearExprBuilder tableChoice = LinearExpr.newBuilder();
+            for (int tableIndex = 0; tableIndex < tableCount; tableIndex++) {
+                BoolVar isAtTable = model.newBoolVar(
+                        "guest_" + guestIndex + "_at_table_" + tableIndex);
+                row[tableIndex] = isAtTable;
+                if (!allowed[tableIndex]) {
+                    model.addEquality(isAtTable, 0);
+                }
+                tableChoice.addTerm(isAtTable, tableIndex);
+            }
+            sitsAtTable[guestIndex] = row;
+            model.addEquality(LinearExpr.sum(row), 1);
+            model.addEquality(assignment, tableChoice);
+        }
+        return new DecisionVariables(assignedTable, sitsAtTable, tableUsed);
+    }
+
+    private static boolean[] allowedTables(Guest guest, List<Table> tables) {
+        boolean[] allowed = new boolean[tables.size()];
+        for (int tableIndex = 0; tableIndex < tables.size(); tableIndex++) {
+            allowed[tableIndex] = !guest.wheelchairAccess()
+                    || isWheelchairAccessible(tables.get(tableIndex));
+        }
+        return allowed;
+    }
+
+    private static List<Integer> allowedTableIndexes(boolean[] allowed) {
+        List<Integer> indexes = new ArrayList<>();
+        for (int tableIndex = 0; tableIndex < allowed.length; tableIndex++) {
+            if (allowed[tableIndex]) {
+                indexes.add(tableIndex);
             }
         }
+        return indexes;
+    }
 
-        // Capacity is expressed as the number of guests whose table-choice Boolean is true.
+    private static void addCapacityConstraints(CpModel model,
+                                               List<Table> tables,
+                                               BoolVar[][] sitsAtTable,
+                                               BoolVar[] tableUsed) {
         for (int tableIndex = 0; tableIndex < tables.size(); tableIndex++) {
-            BoolVar[] occupants = new BoolVar[guests.size()];
-            tableUsed[tableIndex] = model.newBoolVar("table_" + tableIndex + "_used");
-            for (int guestIndex = 0; guestIndex < guests.size(); guestIndex++) {
+            BoolVar used = model.newBoolVar("table_" + tableIndex + "_used");
+            tableUsed[tableIndex] = used;
+            BoolVar[] occupants = new BoolVar[sitsAtTable.length];
+            for (int guestIndex = 0; guestIndex < sitsAtTable.length; guestIndex++) {
                 occupants[guestIndex] = sitsAtTable[guestIndex][tableIndex];
-                model.addLessOrEqual(sitsAtTable[guestIndex][tableIndex], tableUsed[tableIndex]);
+                model.addLessOrEqual(occupants[guestIndex], used);
             }
             model.addLessOrEqual(LinearExpr.sum(occupants), tables.get(tableIndex).capacity());
-            model.addGreaterOrEqual(LinearExpr.sum(occupants), tableUsed[tableIndex]);
+            model.addGreaterOrEqual(LinearExpr.sum(occupants), used);
         }
+    }
 
-        // Avoid constraints are hard. A pair listed by either guest is enough to forbid sharing.
-        Set<Long> avoidPairs = new HashSet<>();
-        for (int guestIndex = 0; guestIndex < guests.size(); guestIndex++) {
-            for (String avoidedGuestId : safeList(guests.get(guestIndex).avoid())) {
-                Integer otherIndex = guestIndexes.get(avoidedGuestId);
-                if (otherIndex == null) {
-                    throw invalid("Guest " + guests.get(guestIndex).id()
-                            + " avoids unknown guest " + avoidedGuestId);
-                }
-                if (otherIndex != guestIndex) {
-                    int first = Math.min(guestIndex, otherIndex);
-                    int second = Math.max(guestIndex, otherIndex);
-                    long key = pairKey(first, second);
-                    if (avoidPairs.add(key)) {
-                        model.addDifferent(assignedTable[first], assignedTable[second]);
-                    }
-                }
+    private static void addIdenticalTableSymmetryBreaking(CpModel model,
+                                                          List<Table> tables,
+                                                          BoolVar[][] sitsAtTable) {
+        Map<TableSignature, List<Integer>> groups = new HashMap<>();
+        for (int tableIndex = 0; tableIndex < tables.size(); tableIndex++) {
+            Table table = tables.get(tableIndex);
+            TableSignature signature = new TableSignature(
+                    table.capacity(),
+                    table.zoneTag() == null ? "" : table.zoneTag().trim().toLowerCase(Locale.ROOT));
+            groups.computeIfAbsent(signature, ignored -> new ArrayList<>()).add(tableIndex);
+        }
+        for (List<Integer> group : groups.values()) {
+            for (int i = 0; i + 1 < group.size(); i++) {
+                BoolVar[] currentOccupants = occupantsForTable(sitsAtTable, group.get(i));
+                BoolVar[] nextOccupants = occupantsForTable(sitsAtTable, group.get(i + 1));
+                model.addGreaterOrEqual(
+                        LinearExpr.sum(currentOccupants),
+                        LinearExpr.sum(nextOccupants));
             }
         }
+    }
 
-        LinearExprBuilder objective = LinearExpr.newBuilder();
-        // Keep the existing soft goals lexicographically ahead of consolidation:
-        // one soft-reward point outweighs opening every configured table.
-        long consolidationScale = (long) tables.size() + 1;
-        Set<Long> mustSitPairs = new HashSet<>();
-        long mustSitRewardCount = 0;
-        for (int guestIndex = 0; guestIndex < guests.size(); guestIndex++) {
-            for (String preferredGuestId : safeList(guests.get(guestIndex).mustSitWith())) {
-                Integer otherIndex = guestIndexes.get(preferredGuestId);
-                if (otherIndex == null) {
-                    throw invalid("Guest " + guests.get(guestIndex).id()
-                            + " must sit with unknown guest " + preferredGuestId);
-                }
-                if (otherIndex == guestIndex) {
-                    continue;
-                }
-                int first = Math.min(guestIndex, otherIndex);
-                int second = Math.max(guestIndex, otherIndex);
-                long key = pairKey(first, second);
-                if (mustSitPairs.add(key) && constraints.mustSitWithWeight() > 0) {
-                    BoolVar shareTable = model.newBoolVar("must_sit_pair_" + first + "_" + second);
-                    model.addEquality(assignedTable[first], assignedTable[second])
-                            .onlyEnforceIf(shareTable);
-                    model.addDifferent(assignedTable[first], assignedTable[second])
-                            .onlyEnforceIf(shareTable.not());
-                    objective.addTerm(shareTable,
-                            (long) constraints.mustSitWithWeight() * consolidationScale);
-                    mustSitRewardCount++;
-                }
-            }
+    private static BoolVar[] occupantsForTable(BoolVar[][] sitsAtTable, int tableIndex) {
+        BoolVar[] occupants = new BoolVar[sitsAtTable.length];
+        for (int guestIndex = 0; guestIndex < sitsAtTable.length; guestIndex++) {
+            occupants[guestIndex] = sitsAtTable[guestIndex][tableIndex];
         }
+        return occupants;
+    }
 
-        Map<String, String> zonePreferences = constraints.zoneTagPreferences() == null
-                ? Map.of()
-                : constraints.zoneTagPreferences();
-        long zoneRewardCount = 0;
-        for (Map.Entry<String, String> preference : zonePreferences.entrySet()) {
-            Integer guestIndex = guestIndexes.get(preference.getKey());
-            if (guestIndex == null) {
-                throw invalid("Zone preference references unknown guest " + preference.getKey());
-            }
-            if (preference.getValue() == null || preference.getValue().isBlank()
-                    || constraints.zonePreferenceWeight() == 0) {
+    private static void addAvoidConstraints(CpModel model,
+                                            Set<Pair> avoidPairs,
+                                            IntVar[] assignedTable) {
+        for (Pair pair : avoidPairs) {
+            model.addDifferent(assignedTable[pair.first()], assignedTable[pair.second()]);
+        }
+    }
+
+    private static long addMustSitTerms(CpModel model,
+                                        DecisionVariables variables,
+                                        Set<Pair> mustSitPairs,
+                                        SolveConstraints constraints,
+                                        LinearExprBuilder objective,
+                                        long consolidationScale) {
+        if (constraints.mustSitWithWeight() == 0) {
+            return 0;
+        }
+        long rewardCount = 0;
+        for (Pair pair : mustSitPairs) {
+            int first = pair.first();
+            int second = pair.second();
+            BoolVar shareTable = model.newBoolVar("must_sit_pair_" + first + "_" + second);
+            model.addEquality(variables.assignedTable()[first], variables.assignedTable()[second])
+                    .onlyEnforceIf(shareTable);
+            model.addDifferent(variables.assignedTable()[first], variables.assignedTable()[second])
+                    .onlyEnforceIf(shareTable.not());
+            objective.addTerm(shareTable,
+                    (long) constraints.mustSitWithWeight() * consolidationScale);
+            rewardCount++;
+        }
+        return rewardCount;
+    }
+
+    private static long addZonePreferenceTerms(CpModel model,
+                                               Map<String, Integer> guestIndexes,
+                                               List<Table> tables,
+                                               DecisionVariables variables,
+                                               SolveConstraints constraints,
+                                               LinearExprBuilder objective,
+                                               long consolidationScale) {
+        if (constraints.zonePreferenceWeight() == 0
+                || constraints.zoneTagPreferences().isEmpty()) {
+            return 0;
+        }
+        long rewardCount = 0;
+        for (Map.Entry<String, String> preference : constraints.zoneTagPreferences().entrySet()) {
+            if (preference.getValue() == null || preference.getValue().isBlank()) {
                 continue;
             }
-
+            int guestIndex = guestIndexes.get(preference.getKey());
             List<BoolVar> matchingTableChoices = new ArrayList<>();
             for (int tableIndex = 0; tableIndex < tables.size(); tableIndex++) {
-                if (preference.getValue().equals(tables.get(tableIndex).zoneTag())) {
-                    matchingTableChoices.add(sitsAtTable[guestIndex][tableIndex]);
+                if (zoneEquals(preference.getValue(), tables.get(tableIndex).zoneTag())) {
+                    matchingTableChoices.add(variables.sitsAtTable()[guestIndex][tableIndex]);
                 }
             }
             if (!matchingTableChoices.isEmpty()) {
@@ -268,52 +366,61 @@ public class SeatingSolverService {
                         LinearExpr.sum(matchingTableChoices.toArray(BoolVar[]::new)));
                 objective.addTerm(preferenceSatisfied,
                         (long) constraints.zonePreferenceWeight() * consolidationScale);
-                zoneRewardCount++;
+                rewardCount++;
             }
         }
+        return rewardCount;
+    }
 
-        long zoneAvoidRewardCount = 0;
-        // A stronger soft reward helps the time-limited CP-SAT search prioritize
-        // avoid-zone goals; hard seating constraints still take precedence.
-        long avoidZoneWeight = (long) Math.max(
-                constraints.zonePreferenceWeight(), constraints.mustSitWithWeight())
-                * AVOID_ZONE_PRIORITY_MULTIPLIER;
-        if (avoidZoneWeight > 0) {
-            for (int guestIndex = 0; guestIndex < guests.size(); guestIndex++) {
-                String avoidZone = guests.get(guestIndex).avoidZone();
-                if (avoidZone == null || avoidZone.isBlank()) {
-                    continue;
-                }
-                boolean hasMatchingZone = false;
-                List<BoolVar> acceptableTableChoices = new ArrayList<>();
-                for (int tableIndex = 0; tableIndex < tables.size(); tableIndex++) {
-                    String zoneTag = tables.get(tableIndex).zoneTag();
-                    if (zoneTag != null && avoidZone.equalsIgnoreCase(zoneTag)) {
-                        hasMatchingZone = true;
-                    } else {
-                        acceptableTableChoices.add(sitsAtTable[guestIndex][tableIndex]);
-                    }
-                }
-                if (hasMatchingZone) {
-                    BoolVar avoidZoneSatisfied = model.newBoolVar("avoid_zone_satisfied_" + guestIndex);
-                    if (acceptableTableChoices.isEmpty()) {
-                        model.addEquality(avoidZoneSatisfied, 0);
-                    } else {
-                        model.addEquality(avoidZoneSatisfied,
-                                LinearExpr.sum(acceptableTableChoices.toArray(BoolVar[]::new)));
-                    }
-                    objective.addTerm(avoidZoneSatisfied, avoidZoneWeight * consolidationScale);
-                    zoneAvoidRewardCount++;
+    private static long addAvoidZoneTerms(CpModel model,
+                                          List<Guest> guests,
+                                          List<Table> tables,
+                                          DecisionVariables variables,
+                                          long avoidZoneWeight,
+                                          LinearExprBuilder objective,
+                                          long consolidationScale) {
+        if (avoidZoneWeight == 0) {
+            return 0;
+        }
+        long rewardCount = 0;
+        for (int guestIndex = 0; guestIndex < guests.size(); guestIndex++) {
+            String avoidZone = guests.get(guestIndex).avoidZone();
+            if (avoidZone == null || avoidZone.isBlank()) {
+                continue;
+            }
+            boolean hasMatchingZone = false;
+            List<BoolVar> acceptableTableChoices = new ArrayList<>();
+            for (int tableIndex = 0; tableIndex < tables.size(); tableIndex++) {
+                String zoneTag = tables.get(tableIndex).zoneTag();
+                if (zoneEquals(avoidZone, zoneTag)) {
+                    hasMatchingZone = true;
+                } else {
+                    acceptableTableChoices.add(variables.sitsAtTable()[guestIndex][tableIndex]);
                 }
             }
+            if (!hasMatchingZone) {
+                continue;
+            }
+            BoolVar avoidZoneSatisfied = model.newBoolVar("avoid_zone_satisfied_" + guestIndex);
+            if (acceptableTableChoices.isEmpty()) {
+                model.addEquality(avoidZoneSatisfied, 0);
+            } else {
+                model.addEquality(avoidZoneSatisfied,
+                        LinearExpr.sum(acceptableTableChoices.toArray(BoolVar[]::new)));
+            }
+            objective.addTerm(avoidZoneSatisfied, avoidZoneWeight * consolidationScale);
+            rewardCount++;
         }
+        return rewardCount;
+    }
 
-        // Minimize moves first, then optimize existing soft rewards, then use fewer
-        // tables. The move penalty exceeds every possible soft reward and table use.
-        long maxSoftReward = mustSitRewardCount * constraints.mustSitWithWeight()
-                + zoneRewardCount * constraints.zonePreferenceWeight()
-                + zoneAvoidRewardCount * avoidZoneWeight;
-        long movePenaltyWeight = maxSoftReward * consolidationScale + tables.size() + 1;
+    private static void addMovePenaltyTerms(CpModel model,
+                                            List<Guest> guests,
+                                            Map<String, String> previousTables,
+                                            Map<String, Integer> tableIndexes,
+                                            IntVar[] assignedTable,
+                                            LinearExprBuilder objective,
+                                            long movePenaltyWeight) {
         for (int guestIndex = 0; guestIndex < guests.size(); guestIndex++) {
             String previousTableId = previousTables.get(guests.get(guestIndex).id());
             if (previousTableId == null) {
@@ -321,15 +428,25 @@ public class SeatingSolverService {
             }
             int previousTableIndex = tableIndexes.get(previousTableId);
             BoolVar moved = model.newBoolVar("guest_" + guestIndex + "_moved");
-            model.addDifferent(assignedTable[guestIndex], previousTableIndex).onlyEnforceIf(moved);
-            model.addEquality(assignedTable[guestIndex], previousTableIndex).onlyEnforceIf(moved.not());
+            model.addDifferent(assignedTable[guestIndex], previousTableIndex)
+                    .onlyEnforceIf(moved);
+            model.addEquality(assignedTable[guestIndex], previousTableIndex)
+                    .onlyEnforceIf(moved.not());
             objective.addTerm(moved, -movePenaltyWeight);
         }
+    }
+
+    private static void addTableConsolidationTerms(BoolVar[] tableUsed,
+                                                   LinearExprBuilder objective) {
         for (BoolVar used : tableUsed) {
             objective.addTerm(used, -1);
         }
-        model.maximize(objective);
+    }
 
+    private List<Assignment> runSolver(CpModel model,
+                                       List<Guest> guests,
+                                       List<Table> tables,
+                                       IntVar[] assignedTable) {
         CpSolver solver = new CpSolver();
         solver.getParameters().setMaxTimeInSeconds(MAX_SOLVE_SECONDS);
         solver.getParameters().setRandomSeed(SOLVER_RANDOM_SEED);
@@ -341,7 +458,8 @@ public class SeatingSolverService {
             log.warn("seating_solve_failed guests={} tables={} status={} elapsedMs={}",
                     guests.size(), tables.size(), status, elapsedMillis);
             if (status == CpSolverStatus.INFEASIBLE) {
-                throw new NoFeasibleSeatingException("No assignment satisfies the hard seating constraints");
+                throw new NoFeasibleSeatingException(
+                        "No assignment satisfies the hard seating constraints");
             }
             throw new SolverUnavailableException(
                     "The solver did not find a feasible assignment within %.0f seconds"
@@ -358,16 +476,93 @@ public class SeatingSolverService {
         return List.copyOf(result);
     }
 
+    private static RelationshipRules collectRelationshipRules(
+            List<Guest> guests, Map<String, Integer> guestIndexes) {
+        Set<Pair> avoidPairs = new LinkedHashSet<>();
+        for (int guestIndex = 0; guestIndex < guests.size(); guestIndex++) {
+            Guest guest = guests.get(guestIndex);
+            for (String avoidedGuestId : safeList(guest.avoid())) {
+                Integer otherIndex = guestIndexes.get(avoidedGuestId);
+                if (otherIndex == null) {
+                    throw invalid("Guest " + guest.id()
+                            + " avoids unknown guest " + avoidedGuestId);
+                }
+                if (otherIndex != guestIndex) {
+                    avoidPairs.add(Pair.of(guestIndex, otherIndex));
+                }
+            }
+        }
+
+        Set<Pair> mustSitPairs = new LinkedHashSet<>();
+        for (int guestIndex = 0; guestIndex < guests.size(); guestIndex++) {
+            Guest guest = guests.get(guestIndex);
+            for (String preferredGuestId : safeList(guest.mustSitWith())) {
+                Integer otherIndex = guestIndexes.get(preferredGuestId);
+                if (otherIndex == null) {
+                    throw invalid("Guest " + guest.id()
+                            + " must sit with unknown guest " + preferredGuestId);
+                }
+                if (otherIndex != guestIndex) {
+                    mustSitPairs.add(Pair.of(guestIndex, otherIndex));
+                }
+            }
+        }
+
+        for (Pair pair : avoidPairs) {
+            if (mustSitPairs.contains(pair)) {
+                throw invalid("Guest " + guests.get(pair.first()).id()
+                        + " cannot both avoid and must sit with guest "
+                        + guests.get(pair.second()).id());
+            }
+        }
+        return new RelationshipRules(
+                Collections.unmodifiableSet(new LinkedHashSet<>(avoidPairs)),
+                Collections.unmodifiableSet(new LinkedHashSet<>(mustSitPairs)));
+    }
+
+    private static void validateZonePreferences(SolveConstraints constraints,
+                                                Map<String, Integer> guestIndexes) {
+        if (constraints == null || constraints.zoneTagPreferences() == null) {
+            return;
+        }
+        for (String guestId : constraints.zoneTagPreferences().keySet()) {
+            if (!guestIndexes.containsKey(guestId)) {
+                throw invalid("Zone preference references unknown guest " + guestId);
+            }
+        }
+    }
+
+    private static long avoidZoneWeight(SolveConstraints constraints) {
+        return (long) Math.max(constraints.zonePreferenceWeight(), constraints.mustSitWithWeight())
+                * AVOID_ZONE_PRIORITY_MULTIPLIER;
+    }
+
+    private static Map<String, Integer> indexGuestIds(List<Guest> guests) {
+        Map<String, Integer> guestIndexes = new HashMap<>();
+        for (int i = 0; i < guests.size(); i++) {
+            guestIndexes.put(guests.get(i).id(), i);
+        }
+        return guestIndexes;
+    }
+
+    private static Map<String, Integer> indexTableIds(List<Table> tables) {
+        Map<String, Integer> tableIndexes = new HashMap<>();
+        for (int i = 0; i < tables.size(); i++) {
+            tableIndexes.put(tables.get(i).id(), i);
+        }
+        return tableIndexes;
+    }
+
     private static boolean isWheelchairAccessible(Table table) {
-        return "wheelchair-accessible".equalsIgnoreCase(table.zoneTag());
+        return zoneEquals(WHEELCHAIR_ACCESSIBLE_ZONE, table.zoneTag());
+    }
+
+    private static boolean zoneEquals(String first, String second) {
+        return first != null && second != null && first.trim().equalsIgnoreCase(second.trim());
     }
 
     private static List<String> safeList(List<String> values) {
         return values == null ? List.of() : values;
-    }
-
-    private static long pairKey(int first, int second) {
-        return (((long) first) << 32) | (second & 0xffffffffL);
     }
 
     private static InvalidSeatingRequestException invalid(String message) {
@@ -416,4 +611,20 @@ public class SeatingSolverService {
             throw invalid("Objective weights cannot exceed " + MAX_OBJECTIVE_WEIGHT);
         }
     }
+
+    private record Pair(int first, int second) {
+        private static Pair of(int first, int second) {
+            return first <= second
+                    ? new Pair(first, second)
+                    : new Pair(second, first);
+        }
+    }
+
+    private record RelationshipRules(Set<Pair> avoidPairs, Set<Pair> mustSitPairs) {}
+
+    private record DecisionVariables(IntVar[] assignedTable,
+                                     BoolVar[][] sitsAtTable,
+                                     BoolVar[] tableUsed) {}
+
+    private record TableSignature(int capacity, String zoneTag) {}
 }
