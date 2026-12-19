@@ -40,7 +40,6 @@ public class SeatingSolverService {
     private static final double MAX_SOLVE_SECONDS = 25.0;
     private static final int MAX_SEARCH_WORKERS = 8;
     private static final int MAX_OBJECTIVE_WEIGHT = 1_000_000;
-    private static final int AVOID_ZONE_PRIORITY_MULTIPLIER = 100;
     private static final int SOLVER_RANDOM_SEED = 42;
     private static final int SOLVER_SEARCH_WORKERS = Math.max(1, Math.min(MAX_SEARCH_WORKERS, Runtime.getRuntime().availableProcessors()));
     private static final String WHEELCHAIR_ACCESSIBLE_ZONE = "wheelchair-accessible";
@@ -153,6 +152,28 @@ public class SeatingSolverService {
         RelationshipRules relationships = collectRelationshipRules(guests, guestIndexes);
         validateZonePreferences(constraints, guestIndexes);
 
+        if (constraints.mustSitWithWeight() > 0 && !relationships.mustSitPairs().isEmpty()) {
+            try {
+                return solveModel(guests, tables, previousTables, tableIndexes, guestIndexes,
+                        relationships, constraints, true);
+            } catch (NoFeasibleSeatingException cannotKeepAllPairsTogether) {
+                log.info("must_sit_group_fallback guests={} pairs={} reason=hard_constraints",
+                        guests.size(), relationships.mustSitPairs().size());
+            }
+        }
+        return solveModel(guests, tables, previousTables, tableIndexes, guestIndexes,
+                relationships, constraints, false);
+    }
+
+    private List<Assignment> solveModel(List<Guest> guests,
+                                        List<Table> tables,
+                                        Map<String, String> previousTables,
+                                        Map<String, Integer> tableIndexes,
+                                        Map<String, Integer> guestIndexes,
+                                        RelationshipRules relationships,
+                                        SolveConstraints constraints,
+                                        boolean keepMustSitPairsTogether) {
+
         CpModel model = new CpModel();
         DecisionVariables variables = createDecisionVariables(
                 model, guests, tables, previousTables, tableIndexes);
@@ -166,7 +187,8 @@ public class SeatingSolverService {
         long consolidationScale = (long) tables.size() + 1;
         long avoidZoneWeight = avoidZoneWeight(constraints);
         long mustSitRewardCount = addMustSitTerms(
-                model, variables, relationships.mustSitPairs(), constraints, objective, consolidationScale);
+                model, variables, relationships.mustSitPairs(), constraints, objective,
+                consolidationScale, guests.size(), keepMustSitPairsTogether);
         long zoneRewardCount = addZonePreferenceTerms(
                 model, guestIndexes, tables, variables, constraints, objective, consolidationScale);
         long avoidZoneRewardCount = addAvoidZoneTerms(
@@ -180,7 +202,6 @@ public class SeatingSolverService {
             addMovePenaltyTerms(model, guests, previousTables, tableIndexes,
                     variables.assignedTable(), objective, movePenaltyWeight);
         }
-        addTableConsolidationTerms(variables.tableUsed(), objective);
         model.maximize(objective);
 
         return runSolver(model, guests, tables, variables.assignedTable());
@@ -321,7 +342,9 @@ public class SeatingSolverService {
                                         Set<Pair> mustSitPairs,
                                         SolveConstraints constraints,
                                         LinearExprBuilder objective,
-                                        long consolidationScale) {
+                                            long consolidationScale,
+                                            int guestCount,
+                                            boolean keepTogether) {
         if (constraints.mustSitWithWeight() == 0) {
             return 0;
         }
@@ -329,13 +352,18 @@ public class SeatingSolverService {
         for (Pair pair : mustSitPairs) {
             int first = pair.first();
             int second = pair.second();
+            if (keepTogether) {
+                model.addEquality(variables.assignedTable()[first], variables.assignedTable()[second]);
+                rewardCount++;
+                continue;
+            }
             BoolVar shareTable = model.newBoolVar("must_sit_pair_" + first + "_" + second);
             model.addEquality(variables.assignedTable()[first], variables.assignedTable()[second])
                     .onlyEnforceIf(shareTable);
             model.addDifferent(variables.assignedTable()[first], variables.assignedTable()[second])
                     .onlyEnforceIf(shareTable.not());
             objective.addTerm(shareTable,
-                    (long) constraints.mustSitWithWeight() * consolidationScale);
+                    (long) constraints.mustSitWithWeight() * (guestCount + 1L) * consolidationScale);
             rewardCount++;
         }
         return rewardCount;
@@ -440,13 +468,6 @@ public class SeatingSolverService {
         }
     }
 
-    private static void addTableConsolidationTerms(BoolVar[] tableUsed,
-                                                   LinearExprBuilder objective) {
-        for (BoolVar used : tableUsed) {
-            objective.addTerm(used, -1);
-        }
-    }
-
     private List<Assignment> runSolver(CpModel model,
                                        List<Guest> guests,
                                        List<Table> tables,
@@ -537,8 +558,7 @@ public class SeatingSolverService {
     }
 
     private static long avoidZoneWeight(SolveConstraints constraints) {
-        return (long) Math.max(constraints.zonePreferenceWeight(), constraints.mustSitWithWeight())
-                * AVOID_ZONE_PRIORITY_MULTIPLIER;
+        return Math.max(constraints.zonePreferenceWeight(), constraints.mustSitWithWeight());
     }
 
     private static Map<String, Integer> indexGuestIds(List<Guest> guests) {

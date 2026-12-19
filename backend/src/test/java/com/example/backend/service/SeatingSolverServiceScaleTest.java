@@ -57,6 +57,14 @@ class SeatingSolverServiceScaleTest {
         );
 
         List<Assignment> currentAssignment = service.solve(new SolveRequest(guests, tables, constraints));
+        Map<String, String> initialTableByGuest = currentAssignment.stream().collect(Collectors.toMap(
+                Assignment::guestId, Assignment::tableId));
+        for (Guest guest : guests) {
+            for (String preferredGuestId : guest.mustSitWith()) {
+                assertEquals(initialTableByGuest.get(guest.id()), initialTableByGuest.get(preferredGuestId),
+                        "must-sit pair should share a table for " + guest.id() + " and " + preferredGuestId);
+            }
+        }
         Guest newGuest = new Guest(
                 "guest-400",
                 "Guest 400",

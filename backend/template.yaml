@@ -1,0 +1,73 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Baithak Spring Boot API on AWS Lambda
+
+Parameters:
+  FrontendOrigin:
+    Type: String
+    Description: Deployed frontend origin, for example https://baithak.example.com
+  SupabaseUrl:
+    Type: String
+    Description: Supabase project URL
+  SupabaseServiceRoleKey:
+    Type: String
+    NoEcho: true
+    Description: Supabase server-side service role key
+  SarvamApiKey:
+    Type: String
+    NoEcho: true
+    Description: Sarvam API key
+
+Globals:
+  Function:
+    Runtime: java21
+    Architectures:
+      - x86_64
+    MemorySize: 4096
+    Timeout: 30
+    SnapStart:
+      ApplyOn: PublishedVersions
+    AutoPublishAlias: live
+
+Resources:
+  BaithakApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref FrontendOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - content-type
+          - accept
+
+  BaithakFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: makefile
+    Properties:
+      CodeUri: .
+      Handler: com.example.backend.StreamLambdaHandler::handleRequest
+      Policies:
+        - AWSLambdaBasicExecutionRole
+      Environment:
+        Variables:
+          APP_CORS_ALLOWED_ORIGINS: !Ref FrontendOrigin
+          SUPABASE_URL: !Ref SupabaseUrl
+          SUPABASE_SERVICE_ROLE_KEY: !Ref SupabaseServiceRoleKey
+          SARVAM_API_KEY: !Ref SarvamApiKey
+      Events:
+        ApiProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BaithakApi
+            Path: /{proxy+}
+            Method: ANY
+
+Outputs:
+  ApiUrl:
+    Description: Base URL for the Baithak API
+    Value: !Sub 'https://${BaithakApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
