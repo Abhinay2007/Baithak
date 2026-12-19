@@ -5,6 +5,7 @@ Description: Baithak Spring Boot API on AWS Lambda
 Parameters:
   FrontendOrigin:
     Type: String
+    Default: https://zk2fp5sbbh--baithak-frontend.amplify.app
     Description: Deployed frontend origin, for example https://baithak.example.com
   SupabaseUrl:
     Type: String
