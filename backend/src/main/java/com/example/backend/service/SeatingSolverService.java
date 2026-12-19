@@ -58,22 +58,26 @@ public class SeatingSolverService {
     }
 
     public synchronized ResolveResponse resolve(ResolveRequest request) {
-        if (lastSuccessfulSolve == null) {
-            throw new SeatingConflictException("POST /solve must succeed before POST /resolve can be used");
-        }
         if (request == null || request.guest() == null || request.guest().id() == null
                 || request.guest().id().isBlank() || request.currentAssignment() == null) {
             throw invalid("Resolve request must include currentAssignment and one guest");
         }
+        SolveRequest source = request.plan() == null ? lastSuccessfulSolve : request.plan();
+        if (source == null) {
+            throw new SeatingConflictException("Provide a solved plan before using POST /resolve");
+        }
+        if (source.guests() == null || source.tables() == null) {
+            throw invalid("Resolve plan must include guests and tables");
+        }
 
         Map<String, String> previousTables = extractPreviousTables(request.currentAssignment());
-        validateCurrentAssignmentCoversSolvedGuests(previousTables);
+        validateCurrentAssignmentCoversSolvedGuests(previousTables, source);
 
-        List<Guest> updatedGuests = mergeGuest(lastSuccessfulSolve.guests(), request.guest());
+        List<Guest> updatedGuests = mergeGuest(source.guests(), request.guest());
         SolveRequest updatedRequest = new SolveRequest(
                 List.copyOf(updatedGuests),
-                lastSuccessfulSolve.tables(),
-                lastSuccessfulSolve.constraints());
+                source.tables(),
+                source.constraints());
         List<Assignment> assignment = solveInternal(updatedRequest, previousTables);
         List<String> moved = findMovedGuests(assignment, previousTables);
         lastSuccessfulSolve = updatedRequest;
@@ -91,9 +95,9 @@ public class SeatingSolverService {
         return previousTables;
     }
 
-    private void validateCurrentAssignmentCoversSolvedGuests(Map<String, String> previousTables) {
+    private void validateCurrentAssignmentCoversSolvedGuests(Map<String, String> previousTables, SolveRequest source) {
         Set<String> oldGuestIds = new HashSet<>();
-        for (Guest guest : lastSuccessfulSolve.guests()) {
+        for (Guest guest : source.guests()) {
             oldGuestIds.add(guest.id());
             if (!previousTables.containsKey(guest.id())) {
                 throw invalid("Current assignment is missing guest " + guest.id());

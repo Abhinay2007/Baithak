@@ -33,7 +33,6 @@ coverage/
 .DS_Store
 Thumbs.db
 
-AGENTS.md
 
 # Local API credentials
 /backend/secrets.properties

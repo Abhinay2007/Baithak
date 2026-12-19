@@ -1373,6 +1373,10 @@ select:focus-visible,
 .seating-report { margin-top: 24px; }
 .seating-report .panel-heading { margin-bottom: 8px; }
 .report-description { margin: 0; color: var(--muted, #666f68); font-size: 13px; line-height: 1.6; }
+.share-link { margin-top: 16px; }
+.share-link > div { display: flex; gap: 10px; margin: 8px 0; }
+.share-link input { min-width: 0; flex: 1; }
+.shared-plan-message { max-width: 620px; margin: 12vh auto; }
 .report-text { margin-top: 18px; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: #fffdf8; color: #38443d; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Footer */

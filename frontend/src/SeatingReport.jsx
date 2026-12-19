@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-export default function SeatingReport({ apiBase, plan }) {
-  const [report, setReport] = useState('');
+export default function SeatingReport({ apiBase, plan, report, onReportChange }) {
   const [completionId, setCompletionId] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -15,7 +14,7 @@ export default function SeatingReport({ apiBase, plan }) {
     requestRef.current = controller;
     setBusy(true);
     setError('');
-    setReport('');
+    onReportChange('');
     setCompletionId('');
     try {
       const response = await fetch(`${apiBase}/seating-report`, {
@@ -36,7 +35,7 @@ export default function SeatingReport({ apiBase, plan }) {
         throw new Error(detail || `Report request failed (${response.status}).`);
       }
       if (!body.trim()) throw new Error('The report was empty. Please try again.');
-      setReport(body.trim());
+      onReportChange(body.trim());
       setCompletionId(response.headers.get('X-Sarvam-Completion-Id') || '');
     } catch (failure) {
       if (failure.name !== 'AbortError') setError(failure.message || 'Could not generate the report.');

@@ -7,6 +7,8 @@ import '@fontsource-variable/manrope';
 import './style.css';
 import LandingPage from './LandingPage.jsx';
 import SeatingReport from './SeatingReport.jsx';
+import SaveShare from './SaveShare.jsx';
+import SharedPlanner from './SharedPlanner.jsx';
 
 const ForceGraph = lazy(() => import('./ForceGraph.jsx'));
 const ThreeBackground = lazy(() => import('./ThreeBackground.jsx'));
@@ -277,8 +279,8 @@ function parseGuestsCsv(text) {
   return guests;
 }
 
-function PlannerApp({ onHome }) {
-  const [guests, setGuests] = useState([]);
+function PlannerApp({ onHome, initialPlan = null }) {
+  const [guests, setGuests] = useState(initialPlan?.guests || []);
   const [csvText, setCsvText] = useState('');
   const [csvView, setCsvView] = useState('text');
   const [csvFileName, setCsvFileName] = useState('');
@@ -288,22 +290,26 @@ function PlannerApp({ onHome }) {
   const [busy, setBusy] = useState(false);
   const [resolveBusy, setResolveBusy] = useState(false);
   const [resolveError, setResolveError] = useState('');
-  const [result, setResult] = useState(null);
+  const [result, setResult] = useState(initialPlan);
+  const [report, setReport] = useState(initialPlan?.report || '');
+  const [planConstraints] = useState(initialPlan?.constraints || SOLVE_CONSTRAINTS);
+  const [loadedTables, setLoadedTables] = useState(initialPlan?.tables || null);
   const [lateGuestName, setLateGuestName] = useState('');
   const [lateGuestHousehold, setLateGuestHousehold] = useState('');
   const [lateGuestWheelchair, setLateGuestWheelchair] = useState(false);
   const [lateGuestMustSitWith, setLateGuestMustSitWith] = useState('');
   const [lateGuestAvoid, setLateGuestAvoid] = useState('');
   const [lateGuestAvoidZone, setLateGuestAvoidZone] = useState('');
-  const [lastMovedIds, setLastMovedIds] = useState([]);
+  const [lastMovedIds, setLastMovedIds] = useState(initialPlan?.moved || []);
   const [resolveRevision, setResolveRevision] = useState(0);
   const [movementSummary, setMovementSummary] = useState(null);
-  const [tableCount, setTableCount] = useState(40);
-  const [tableCapacity, setTableCapacity] = useState(11);
-  const [accessibleTableCount, setAccessibleTableCount] = useState(4);
+  const [tableCount, setTableCount] = useState(initialPlan?.tables.length || 40);
+  const [tableCapacity, setTableCapacity] = useState(initialPlan?.tables[0]?.capacity || 11);
+  const [accessibleTableCount, setAccessibleTableCount] = useState(initialPlan
+    ? initialPlan.tables.filter((table) => table.zoneTag === 'wheelchair-accessible').length : 4);
   const tablePlan = useMemo(
-    () => makeTables(tableCount, tableCapacity, accessibleTableCount),
-    [tableCount, tableCapacity, accessibleTableCount],
+    () => loadedTables || makeTables(tableCount, tableCapacity, accessibleTableCount),
+    [loadedTables, tableCount, tableCapacity, accessibleTableCount],
   );
   const csvPreview = useMemo(() => {
     if (!csvText.trim()) return null;
@@ -316,6 +322,10 @@ function PlannerApp({ onHome }) {
   const [pairGuestB, setPairGuestB] = useState('');
 
   useEffect(() => {
+    if (initialPlan) {
+      setApiStatus('Shared plan loaded');
+      return;
+    }
     fetch(`${API_BASE}/guests`)
       .then((response) => {
         if (!response.ok) throw new Error(`Backend returned ${response.status}`);
@@ -330,7 +340,7 @@ function PlannerApp({ onHome }) {
         }
       })
       .catch(() => setApiStatus('Backend unavailable · start Spring Boot to solve'));
-  }, []);
+  }, [initialPlan]);
 
   const seatingRules = useMemo(() => {
     const guestNames = new Map(guests.map((guest) => [guest.id, guest.name]));
@@ -415,6 +425,7 @@ function PlannerApp({ onHome }) {
 
   function clearSolvedPlan() {
     setResult(null);
+    setReport('');
     setMovementSummary(null);
     setLastMovedIds([]);
     setResolveRevision(0);
@@ -467,6 +478,7 @@ function PlannerApp({ onHome }) {
     setSolveError('');
     setResolveError('');
     setResult(null);
+    setReport('');
     setMovementSummary(null);
     setLastMovedIds([]);
     setResolveRevision(0);
@@ -494,7 +506,7 @@ function PlannerApp({ onHome }) {
         body: JSON.stringify({
           guests,
           tables: tablePlan,
-          constraints: SOLVE_CONSTRAINTS,
+          constraints: planConstraints,
         }),
       });
       if (!response.ok) {
@@ -510,7 +522,7 @@ function PlannerApp({ onHome }) {
       }
       const assignment = await response.json();
       if (!Array.isArray(assignment)) throw new Error('The solver returned an unexpected response.');
-      setResult({ assignment, tables: tablePlan, guests: [...guests], constraints: SOLVE_CONSTRAINTS,
+      setResult({ assignment, tables: tablePlan, guests: [...guests], constraints: planConstraints,
         moved: null, previousAssignment: null });
       setApiStatus('Backend connected · solve complete');
     } catch (error) {
@@ -543,7 +555,8 @@ function PlannerApp({ onHome }) {
       const response = await fetch(`${API_BASE}/resolve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ currentAssignment: result.assignment, guest }),
+        body: JSON.stringify({ currentAssignment: result.assignment, guest,
+          plan: { guests: result.guests, tables: result.tables, constraints: result.constraints } }),
       });
       if (!response.ok) {
         const body = await response.text();
@@ -561,6 +574,7 @@ function PlannerApp({ onHome }) {
         throw new Error('The backend returned an unexpected resolve response.');
       }
       const updatedGuests = [...result.guests, guest];
+      setReport('');
       setGuests(updatedGuests);
       setResult({ ...result, assignment: resolved.assignment, guests: updatedGuests,
         moved: resolved.moved, previousAssignment: result.assignment });
@@ -922,15 +936,15 @@ function PlannerApp({ onHome }) {
               <div className="table-plan-fields">
                 <label>
                   <span className="field-label">Number of tables</span>
-                  <input type="number" min="1" max="100" value={tableCount} onChange={(event) => setTableCount(Number(event.target.value))} />
+                  <input type="number" min="1" max="100" value={tableCount} onChange={(event) => { setLoadedTables(null); setTableCount(Number(event.target.value)); }} />
                 </label>
                 <label>
                   <span className="field-label">Seats per table</span>
-                  <input type="number" min="1" max="40" value={tableCapacity} onChange={(event) => setTableCapacity(Number(event.target.value))} />
+                  <input type="number" min="1" max="40" value={tableCapacity} onChange={(event) => { setLoadedTables(null); setTableCapacity(Number(event.target.value)); }} />
                 </label>
                 <label>
                   <span className="field-label">Accessible tables</span>
-                  <input type="number" min="0" max={tableCount} value={accessibleTableCount} onChange={(event) => setAccessibleTableCount(Number(event.target.value))} />
+                  <input type="number" min="0" max={tableCount} value={accessibleTableCount} onChange={(event) => { setLoadedTables(null); setAccessibleTableCount(Number(event.target.value)); }} />
                 </label>
               </div>
               <p className="table-plan-note">Accessible tables are grouped first. Other tables alternate between warm and near-door zones.</p>
@@ -1103,7 +1117,8 @@ function PlannerApp({ onHome }) {
                 </div>
               )}
             </section>
-            <SeatingReport key={resolveRevision} apiBase={API_BASE} plan={result} />
+            <SeatingReport key={resolveRevision} apiBase={API_BASE} plan={result} report={report} onReportChange={setReport} />
+            <SaveShare key={resolveRevision} apiBase={API_BASE} plan={result} report={report} />
           </>
         )}
       </main>
@@ -1119,16 +1134,25 @@ function PlannerApp({ onHome }) {
 
 const EASE_IN_OUT = [0.65, 0, 0.35, 1];
 
+function currentPlanId() {
+  return window.location.pathname.match(/^\/plan\/([^/]+)\/?$/)?.[1] || null;
+}
+
 function App() {
   const reduceMotion = useReducedMotion();
-  const [view, setView] = useState(() => (window.location.hash === '#planner' ? 'app' : 'landing'));
+  const [planId, setPlanId] = useState(currentPlanId);
+  const [view, setView] = useState(() => (currentPlanId() || window.location.hash === '#planner' ? 'app' : 'landing'));
   // 'hidden' → 'in' (curtain sweeps in) → 'out' (curtain lifts over the planner)
   const [curtain, setCurtain] = useState('hidden');
   const timers = useRef([]);
   const transitionRef = useRef(false);
 
   useEffect(() => {
-    const syncView = () => setView(window.location.hash === '#planner' ? 'app' : 'landing');
+    const syncView = () => {
+      const id = currentPlanId();
+      setPlanId(id);
+      setView(id || window.location.hash === '#planner' ? 'app' : 'landing');
+    };
     window.addEventListener('popstate', syncView);
     window.addEventListener('hashchange', syncView);
     return () => {
@@ -1155,7 +1179,8 @@ function App() {
   const goToPlanner = () => {
     if (curtain !== 'hidden' || transitionRef.current) return;
     if (reduceMotion) {
-      window.history.pushState({}, '', '#planner');
+      window.history.pushState({}, '', '/#planner');
+      setPlanId(null);
       setView('app');
       window.scrollTo(0, 0);
       return;
@@ -1163,7 +1188,8 @@ function App() {
     transitionRef.current = true;
     setCurtain('in');
     timers.current.push(setTimeout(() => {
-      window.history.pushState({}, '', '#planner');
+      window.history.pushState({}, '', '/#planner');
+      setPlanId(null);
       setView('app');
       window.scrollTo(0, 0);
       setCurtain('out');
@@ -1178,9 +1204,10 @@ function App() {
     timers.current.forEach(clearTimeout);
     transitionRef.current = false;
     setCurtain('hidden');
-    if (window.location.hash) {
-      window.history.pushState({}, '', window.location.pathname + window.location.search);
+    if (window.location.hash || window.location.pathname !== '/') {
+      window.history.pushState({}, '', '/');
     }
+    setPlanId(null);
     setView('landing');
     window.scrollTo(0, 0);
   };
@@ -1203,7 +1230,11 @@ function App() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: reduceMotion ? 0.01 : 0.5, ease: [0.22, 1, 0.36, 1], delay: reduceMotion ? 0 : 0.05 }}
           >
-            <PlannerApp onHome={goToLanding} />
+            {planId ? (
+              <SharedPlanner key={planId} apiBase={API_BASE} planId={planId}>
+                {(plan) => <PlannerApp key={planId} onHome={goToLanding} initialPlan={plan} />}
+              </SharedPlanner>
+            ) : <PlannerApp onHome={goToLanding} />}
           </motion.div>
         )}
       </AnimatePresence>
