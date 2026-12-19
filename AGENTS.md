@@ -13,7 +13,7 @@ Judging criteria: idea/impact, built on AWS, design/usability, working execution
 - Google OR-Tools (CP-SAT) for the solver
 - Spring AI with Sarvam AI’s OpenAI-compatible API for seating reports
 - DynamoDB for saved and shared seating plans
-- Deploy target: AWS Lightsail containers, not Lambda, because Spring Boot cold starts are too slow for Lambda
+- Deploy target: AWS EC2 with Docker Compose and Caddy for HTTPS
 
 ## Domain Model
 

@@ -64,7 +64,7 @@ flowchart LR
     DB -->|Share link| P
 ```
 
-The frontend is a Vite React app. The backend exposes Spring MVC endpoints and runs the OR-Tools solver. Supabase stores saved plan snapshots, while Sarvam AI generates optional written reports. AWS SAM packaging is provided for deploying the backend to Lambda behind API Gateway.
+The frontend is a Vite React app hosted on AWS Amplify. The backend exposes Spring MVC endpoints and runs the OR-Tools solver. Supabase stores saved plan snapshots, while Sarvam AI generates optional written reports. For AWS hosting, the backend runs as a Docker container on EC2, with Caddy providing HTTPS.
 
 ## Tech stack
 
@@ -75,7 +75,7 @@ The frontend is a Vite React app. The backend exposes Spring MVC endpoints and r
 | Constraint solving | Google OR-Tools CP-SAT |
 | AI report | Spring AI with Sarvam AI’s OpenAI-compatible API |
 | Saved plans | Supabase Postgres via the Supabase REST API |
-| Lambda deployment | AWS Lambda, API Gateway HTTP API, AWS SAM |
+| Backend deployment | Docker Compose on AWS EC2, Caddy HTTPS reverse proxy |
 
 ## Run locally
 
@@ -155,11 +155,11 @@ CSV values containing commas should be wrapped in double quotes. The app include
 
 The planner sends the guest list and table plan in its solve request. Guest and table endpoints use in-memory storage; saved and shared plan snapshots use Supabase.
 
-## Deploy backend to AWS Lambda
+## Deploy backend to AWS EC2
 
-The backend includes the Java 21 Lambda handler, SAM template, and x86_64 OR-Tools packaging. Follow [`backend/LAMBDA.md`](backend/LAMBDA.md) for AWS CLI, SAM, local testing, deployment, credential setup, and frontend API configuration.
+The backend runs as a standard Spring Boot web application inside Docker on an EC2 instance. The deployment includes Caddy for automatic HTTPS and keeps the Java API port private. Follow the [EC2 deployment guide](deploy/ec2/README.md) to create the instance, configure DNS and secrets, start the containers, and connect the Amplify frontend.
 
-Lambda is configured with SnapStart and a 30-second timeout. The solver’s maximum solve time is 25 seconds, so check end-to-end latency against API Gateway’s timeout when testing the 400-guest demo.
+The current frontend is [hosted on Amplify](https://zk2fp5sbbh--baithak-frontend.amplify.app/). After deploying the API, set the Amplify build variable `VITE_API_BASE_URL` to your HTTPS API hostname and rebuild the frontend. Set `FRONTEND_ORIGIN` in `deploy/ec2/.env` to the Amplify origin so browser requests pass the backend CORS policy.
 
 ## Repository map
 
@@ -169,8 +169,12 @@ Lambda is configured with SnapStart and a 30-second timeout. The solver’s maxi
 │   ├── src/main/java/          # Spring controllers, solver, Supabase repository
 │   ├── src/main/resources/     # Spring configuration
 │   ├── supabase-schema.sql     # Saved-plan table schema
-│   ├── template.yaml           # AWS SAM Lambda/API Gateway template
-│   └── LAMBDA.md               # Lambda deployment guide
+│   └── Dockerfile              # Java 21 backend container image
+├── deploy/ec2/
+│   ├── compose.yaml            # Backend and Caddy services
+│   ├── Caddyfile               # HTTPS reverse proxy configuration
+│   ├── .env.example            # EC2 deployment environment template
+│   └── README.md               # EC2 deployment walkthrough
 ├── docs/images/                # README screenshots
 └── frontend/
     ├── public/guests_400.csv   # Built-in demo guest list

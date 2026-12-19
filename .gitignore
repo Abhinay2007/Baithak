@@ -36,4 +36,4 @@ Thumbs.db
 
 # Local API credentials
 /backend/secrets.properties
-/backend/sam-env.json
+/deploy/ec2/.env
