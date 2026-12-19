@@ -112,15 +112,12 @@ public class SeatingReportService {
     public record ReportResult(String text, String completionId) {}
 
     private ResponseStatusException providerFailure(RuntimeException exception) {
-        Throwable cause = exception;
-        while (cause != null && !(cause instanceof OpenAIServiceException)) {
-            cause = cause.getCause();
-        }
-        int status = cause instanceof OpenAIServiceException provider ? provider.statusCode() : 0;
+        OpenAIServiceException provider = findProviderException(exception);
+        int status = provider == null ? 0 : provider.statusCode();
         log.warn("Seating report provider failed with HTTP status {} and exception type {}",
                 status == 0 ? "unavailable" : status, exception.getClass().getSimpleName());
         String detail = switch (status) {
-            case 400 -> "Sarvam rejected the request." + providerDetail((OpenAIServiceException) cause);
+            case 400 -> "Sarvam rejected the request." + providerDetail(provider);
             case 401, 403 -> "Sarvam denied access. Check the Sarvam API key.";
             case 404 -> "The Sarvam model or endpoint was not found. Check the model ID and endpoint.";
             case 429 -> "Sarvam is rate limiting requests. Please try again later.";
@@ -128,6 +125,15 @@ public class SeatingReportService {
         };
         return new ResponseStatusException(status == 429 ? HttpStatus.SERVICE_UNAVAILABLE : HttpStatus.BAD_GATEWAY,
                 detail);
+    }
+
+    private static OpenAIServiceException findProviderException(Throwable exception) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof OpenAIServiceException provider) {
+                return provider;
+            }
+        }
+        return null;
     }
 
     private String providerDetail(OpenAIServiceException provider) {
