@@ -485,13 +485,13 @@ export default function ForceGraph({ guests, tables, assignment, resolveRevision
 
   const activeTable = activeGuest ? tableById.get(assignmentByGuest.get(activeGuest.id)) : null;
   const activeTableId = activeGuest ? assignmentByGuest.get(activeGuest.id) : null;
-  const showInitials = guests.length <= 80;
+  const showInitials = true;
 
   return (
     <>
       <div className="graph-canvas-wrap" ref={wrapRef}>
         <svg
-          className={`relationship-graph${showInitials ? ' has-initials' : ''}${compact ? ' is-compact' : ''}`}
+          className={`relationship-graph${showInitials ? ' has-initials' : ''}${guests.length > 80 ? ' is-dense' : ''}${compact ? ' is-compact' : ''}`}
           viewBox={`0 0 ${width} ${height}`}
           role="group"
           aria-label={`Relationship graph with ${guests.length} guests and ${edges.length} seating rules`}

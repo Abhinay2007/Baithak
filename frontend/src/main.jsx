@@ -410,6 +410,30 @@ function PlannerApp({ onHome, initialPlan = null }) {
     event.target.value = '';
   }
 
+  async function loadDemoCsv() {
+    setCsvError('');
+    setSolveError('');
+    clearSolvedPlan();
+    try {
+      const response = await fetch(`${import.meta.env.BASE_URL}guests_400.csv`);
+      if (!response.ok) throw new Error('Could not load the built-in 400-guest demo.');
+      const text = await response.text();
+      const parsed = parseGuestsCsv(text);
+      setCsvText(text);
+      setCsvFileName('400-guest wedding demo.csv');
+      setCsvView('table');
+      setGuests(parsed);
+      setPairGuestA(parsed[0]?.id || '');
+      setPairGuestB(parsed[1]?.id || '');
+      setLoadedTables(null);
+      setTableCount(40);
+      setTableCapacity(11);
+      setAccessibleTableCount(6);
+    } catch (error) {
+      setCsvError(error.message || 'Could not load the built-in demo.');
+    }
+  }
+
   function handleCsvTextChange(event) {
     setCsvText(event.target.value);
     setCsvFileName('');
@@ -757,6 +781,10 @@ function PlannerApp({ onHome, initialPlan = null }) {
             )}
             <div className="field-help">Columns: id, name, household, wheelchairAccess, mustSitWith, avoid, avoidZone (optional). Separate relationship IDs with semicolons.</div>
             <div className="csv-actions">
+              <button className="button button-tonal" type="button" onClick={loadDemoCsv}>
+                <Icon name="users" size={16} />
+                Load 400-guest demo
+              </button>
               <button className="button button-secondary" type="button" onClick={() => document.getElementById('csv-file').click()}>
                 <Icon name="upload" size={16} />
                 Choose CSV file
@@ -1141,7 +1169,7 @@ function currentPlanId() {
 function App() {
   const reduceMotion = useReducedMotion();
   const [planId, setPlanId] = useState(currentPlanId);
-  const [view, setView] = useState(() => (currentPlanId() || window.location.hash === '#planner' ? 'app' : 'landing'));
+  const [view, setView] = useState(() => (currentPlanId() ? 'app' : 'landing'));
   // 'hidden' → 'in' (curtain sweeps in) → 'out' (curtain lifts over the planner)
   const [curtain, setCurtain] = useState('hidden');
   const timers = useRef([]);
@@ -1151,7 +1179,7 @@ function App() {
     const syncView = () => {
       const id = currentPlanId();
       setPlanId(id);
-      setView(id || window.location.hash === '#planner' ? 'app' : 'landing');
+      setView(id ? 'app' : 'landing');
     };
     window.addEventListener('popstate', syncView);
     window.addEventListener('hashchange', syncView);

@@ -1118,6 +1118,7 @@ select:focus-visible,
   pointer-events: none;
   user-select: none;
 }
+.relationship-graph.is-dense .guest-initials { font-size: 6.8px; letter-spacing: 0; }
 .guest-hit { pointer-events: all; }
 .relationship-graph.is-compact .guest-initials { font-size: 9.8px; }
 .relationship-graph.is-compact .cluster-name { font-size: 13px; }
