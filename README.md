@@ -23,10 +23,10 @@ Built for **Winter Hacks** by **WeMakeDevs**
 </div>
 
 <p align="center">
-  <img src="docs/images/relationship-map-400.png" alt="Baithak relationship map showing 400 guests distributed across 40 tables" width="100%" />
+  <video src="docs/videos/Main%20Edit.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Baithak demo walkthrough"></video>
 </p>
 
-<p align="center"><sub>400 guests across 40 tables. Hover any guest to trace their rules.</sub></p>
+<p align="center"><sub>Watch the demo walkthrough — or <a href="https://baithak-frontend.amplify.app/#planner">try the live planner</a>. If the player does not load, <a href="docs/videos/Main%20Edit.mp4">open the video directly</a>.</sub></p>
 
 ---
 
@@ -686,7 +686,9 @@ The live frontend is at
 │       ├── SaveShare.jsx                       # save and share link
 │       └── SharedPlanner.jsx                   # loads /plan/:id
 ├── deploy/ec2/                                 # Compose, Caddyfile, env template, guide
-└── docs/images/                                # README screenshots
+└── docs/
+    ├── images/                                 # README screenshot (24-guest map)
+    └── videos/Main Edit.mp4                    # demo walkthrough video
 ```
 
 ---
