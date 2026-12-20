@@ -23,10 +23,10 @@ Built for **Winter Hacks** by **WeMakeDevs**
 </div>
 
 <p align="center">
-  <video src="docs/videos/Main%20Edit.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Baithak demo walkthrough"></video>
+  <a href="docs/images/image.png"><img src="docs/images/image.png" alt="Baithak landing page — seating for 400 guests without the family drama" width="100%" /></a>
 </p>
 
-<p align="center"><sub>Watch the demo walkthrough — or <a href="https://baithak-frontend.amplify.app/#planner">try the live planner</a>. If the player does not load, <a href="docs/videos/Main%20Edit.mp4">open the video directly</a>.</sub></p>
+<p align="center"><sub>The landing page — or <a href="https://baithak-frontend.amplify.app/#planner">open the live planner</a>.</sub></p>
 
 ---
 
@@ -87,6 +87,21 @@ modelled in Google OR-Tools CP-SAT and solved to proven optimality.
 - **Handles the late arrival** — add one guest or change one rule, then see exactly who moved.
 - **Writes a host-readable report** grounded in the solver's actual output, via Sarvam AI.
 - **Saves and shares** a plan through an 8-character link.
+
+### See it in action
+
+<table>
+  <tr>
+    <td width="50%"><a href="docs/images/image%20copy.png"><img src="docs/images/image%20copy.png" alt="Baithak planner showing the guest list and seating rules panels" /></a></td>
+    <td width="50%"><a href="docs/images/image%20copy%202.png"><img src="docs/images/image%20copy%202.png" alt="Baithak relationship map showing 400 guests across 40 tables" /></a></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Bring the guest list and relationship rules.</sub></td>
+    <td align="center"><sub>Solve, then explore the 400-guest relationship map.</sub></td>
+  </tr>
+</table>
+
+<p align="center"><sub>Click either screenshot to open it full size.</sub></p>
 
 ### Constraint behaviour, stated plainly
 
@@ -686,9 +701,7 @@ The live frontend is at
 │       ├── SaveShare.jsx                       # save and share link
 │       └── SharedPlanner.jsx                   # loads /plan/:id
 ├── deploy/ec2/                                 # Compose, Caddyfile, env template, guide
-└── docs/
-    ├── images/                                 # README screenshot (24-guest map)
-    └── videos/Main Edit.mp4                    # demo walkthrough video
+└── docs/images/                                # Landing page, planner, and map screenshots
 ```
 
 ---
